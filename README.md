@@ -42,6 +42,6 @@ node build.mjs                   # приложение и установщик 
 node release.mjs 1.0.2 "Что нового"   # новый выпуск на GitHub
 ```
 
-Для установщика нужен [Inno Setup 7](https://jrsoftware.org/isdl.php) в папке `desktop/tools/inno`.
+Окно установщика лежит в `desktop/setup` и собирается компилятором C#, который есть в каждой Windows. Для движка внутри него нужен [Inno Setup 7](https://jrsoftware.org/isdl.php) в папке `desktop/tools/inno`.
 
 Любая программа с поддержкой OpenAI API может работать через Rafferty AI: адрес виден в разделе «Подключения», модель `auto`, ключ любой.

@@ -25,6 +25,21 @@ if (what !== 'setup') {
   const locales = path.join(HERE, 'out', 'Rafferty AI-win32-x64', 'locales');
   for (const f of fs.readdirSync(locales)) if (!/^(ru|en-US)\.pak$/.test(f)) fs.rmSync(path.join(locales, f));
 }
-if (what !== 'app' && !fs.existsSync(path.join(HERE, 'tools', 'inno', 'ISCC.exe'))) throw new Error('Нужен Inno Setup 7 в папке desktop/tools/inno, см. README');
-if (what !== 'app') run(path.join(HERE, 'tools', 'inno', 'ISCC.exe'), ['/Qp', `/DVersion=${VERSION}`, 'installer.iss']);
+
+// Окно установки и удаления. Компилятор C# есть в каждой Windows, отдельно ставить ничего не нужно
+function compile(to, payload) {
+  const net = path.join(process.env.SystemRoot, 'Microsoft.NET', 'Framework64', 'v4.0.30319');
+  const info = path.join(HERE, 'out', 'version.cs');
+  fs.writeFileSync(info, `[assembly: System.Reflection.AssemblyVersion("${VERSION}.0")]\n[assembly: System.Reflection.AssemblyFileVersion("${VERSION}.0")]\n`);
+  run(path.join(net, 'csc.exe'), ['/nologo', '/target:winexe', '/platform:anycpu', '/optimize+', '/codepage:65001', `/out:${to}`, `/win32icon:${path.join(HERE, 'art', 'icon.ico')}`, `/win32manifest:${path.join(HERE, 'setup', 'app.manifest')}`,
+    `/resource:${path.join(HERE, 'setup', 'window.xaml')},window`, ...(payload ? [`/resource:${payload},engine`] : []),
+    ...['PresentationFramework', 'PresentationCore', 'WindowsBase'].map((x) => `/reference:${path.join(net, 'WPF', `${x}.dll`)}`), '/reference:System.Xaml.dll', '/reference:System.dll', '/reference:System.Core.dll', path.join(HERE, 'setup', 'Setup.cs'), info]);
+}
+if (what !== 'app') {
+  const iscc = path.join(HERE, 'tools', 'inno', 'ISCC.exe');
+  if (!fs.existsSync(iscc)) throw new Error('Нужен Inno Setup 7 в папке desktop/tools/inno, см. README');
+  compile(path.join(HERE, 'out', 'Rafferty AI-win32-x64', 'Uninstall Rafferty AI.exe'));
+  run(iscc, ['/Qp', `/DVersion=${VERSION}`, 'installer.iss']);
+  compile(path.join(HERE, 'out', 'Rafferty-AI-Setup.exe'), path.join(HERE, 'out', 'engine.exe'));
+}
 console.log('готово');
