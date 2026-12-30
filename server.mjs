@@ -8,13 +8,14 @@ import { PROVIDERS, AUTO, AUTO_VISION } from './providers.mjs';
 import { ensureOllama, installed, changePack, offlineState, pullModel, removeModel, transcribe } from './offline.mjs';
 import { createImages } from './images.mjs';
 import { familyKey, loadScores, describe } from './ranking.mjs';
-import { createAgents } from './agent.mjs';
+import { createChats } from './chats.mjs';
+import { createUsage, guess } from './usage.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const DATA = process.env.DATA_DIR || path.join(ROOT, 'data');
 const PORT = Number(process.env.PORT) || 4141;
 // Сколько «Авто» ждёт первое слово, прежде чем параллельно спросить следующего
-const AUTO_WAIT = Number(process.env.AUTO_WAIT_MS) || 5000;
+const AUTO_WAIT = Number(process.env.AUTO_WAIT_MS) || 4000;
 const byId = new Map(PROVIDERS.map((p) => [p.id, p]));
 
 // ---------- хранение ----------
@@ -40,6 +41,7 @@ for (const k of Object.values(keys)) if (k.sealed) { try { k.key = seal.off(k.se
 const saveKeys = () => writeJson('keys.json', globalThis.raffertySecrets
   ? Object.fromEntries(Object.entries(keys).map(([id, { key, ...rest }]) => [id, key ? { ...rest, sealed: seal.on(key) } : rest])) : keys);
 if (globalThis.raffertySecrets && Object.keys(keys).length) saveKeys();
+const spend = createUsage({ readJson, writeJson });
 const speeds = readJson('speeds.json', {}); // среднее время до первого слова, мс
 let usage = readJson('usage.json', {});
 
@@ -126,7 +128,9 @@ function explain(e) {
 }
 
 const badKeys = new Set(Object.keys(keys).filter((id) => keys[id].bad)); // ключ отклонён сервисом: не используем, пока его не заменят
-const pauses = new Map(); // 'provider' или 'provider/model' -> {until, reason}
+const pauses = new Map(readJson('pauses.json', []).filter(([, p]) => p.until > Date.now()));
+// Долгие паузы переживают перезапуск: закрытую для вас модель незачем пробовать каждый раз
+const keepPauses = () => writeJson('pauses.json', [...pauses].filter(([, p]) => p.until - Date.now() > 600_000)); // 'provider' или 'provider/model' -> {until, reason}
 const pauseOf = (pid, model) => {
   if (badKeys.has(pid)) return { until: Infinity, reason: 'Ключ не подошёл' };
   for (const k of [pid, `${pid}/${model}`]) {
@@ -136,6 +140,7 @@ const pauseOf = (pid, model) => {
   }
   return null;
 };
+const trace = process.env.TRACE ? (...a) => console.log(new Date().toISOString().slice(17, 23), ...a) : () => {};
 const silent = new Map(); // сколько раз подряд модель промолчала
 function tooSlow(pid, model) {
   const id = `${pid}/${model}`;
@@ -158,9 +163,10 @@ function pauseAfter(p, model, e) {
   }
   const rule = {
     401: [p.id, 600], 402: [one, 3600], 403: [one, 86_400], 404: [one, 3600],
-    429: [p.scope === 'model' ? one : p.id, Math.min(Math.max(e.retryAfter || 60, 5), 86_400)],
+    // «Provider returned error» значит, что перегружена одна модель, а не исчерпан ваш лимит
+    429: [p.scope === 'model' ? one : p.id, Math.min(Math.max(e.retryAfter || (/provider returned/i.test(e.message) ? 25 : 60), 5), 86_400)],
   }[e.status] || (e.status === 400 ? null : [one, 60]);
-  if (rule) pauses.set(rule[0], { until: Date.now() + rule[1] * 1000, reason: explain(e) });
+  if (rule) { pauses.set(rule[0], { until: Date.now() + rule[1] * 1000, reason: explain(e) }); if (rule[1] > 600) keepPauses(); }
 }
 
 const liveQuota = new Map(); // OpenRouter сам сообщает точный остаток
@@ -200,6 +206,9 @@ const fitMessages = (p, messages) => (messages.some((m) => m.tool_calls) ? messa
   ...m, tool_calls: m.tool_calls.map(({ extra_content: x, ...c }) => (p.id === 'google' ? { ...c, extra_content: x || { google: { thought_signature: 'skip_thought_signature_validator' } } } : c)),
 } : m)) : messages);
 
+// Эти сервисы в конце ответа сообщают точный расход токенов
+const COUNTS = new Set(['google', 'groq', 'openrouter', 'kilo', 'nvidia', 'cloudflare', 'openai', 'deepseek', 'xai', 'ollama']);
+
 // Возвращает ответ, только когда сервис реально начал отвечать.
 // Пока текста нет, запрос можно без потерь передать следующему.
 async function callUpstream(p, model, body, firstTokenMs, clientSignal) {
@@ -212,7 +221,7 @@ async function callUpstream(p, model, body, firstTokenMs, clientSignal) {
       method: 'POST', signal: ctrl.signal,
       headers: { 'content-type': 'application/json', ...authHeaders(p) },
       // Локальные модели на домашнем железе рассуждают слишком долго, просим отвечать сразу
-      body: JSON.stringify({ ...(p.id === 'ollama' && { reasoning_effort: 'none' }), ...body, model, messages: fitMessages(p, body.messages) }),
+      body: JSON.stringify({ ...(body.stream && COUNTS.has(p.id) && { stream_options: { include_usage: true } }), ...(p.id === 'ollama' && { reasoning_effort: 'none' }), ...body, model, messages: fitMessages(p, body.messages) }),
     });
     if (!res.ok) throw new UpstreamError(res.status, await res.text(), Number(res.headers.get('retry-after')) || 0);
 
@@ -275,9 +284,18 @@ function race(queue, body, firstTokenMs, gone, wait = AUTO_WAIT) {
     let done = false;
     let last;
     let timer;
+    const evicted = new Set();
+    // Молчание короче десяти секунд ещё не приговор: просто запоминаем темп
+    const lag = (p, model, since) => { const ms = Date.now() - since; if (ms >= Math.max(wait, Math.min(10_000, wait * 2.4))) tooSlow(p.id, model); learn(`${body.tools ? 'step:' : ''}${p.id}/${model}`, ms >= 10_000 ? 30_000 : ms + 2500); };
     const next = () => {
       clearTimeout(timer);
-      if (done || live.size >= 3) return;
+      if (done) return;
+      if (live.size >= 3 && i < queue.length) {
+        // Трое молчат: самый старый уступает место, очередь не стоит
+        const [old, [p, model, since]] = live.entries().next().value;
+        evicted.add(old); live.delete(old); old.abort();
+        countRequest(p.id, model); skipped.push(p.id); lag(p, model, since);
+      }
       while (i < queue.length && queue.length > 1 && pauseOf(queue[i][0].id, queue[i][1])) i++;
       if (i >= queue.length) {
         if (!live.size) { done = true; resolve({ skipped, last }); }
@@ -286,28 +304,30 @@ function race(queue, body, firstTokenMs, gone, wait = AUTO_WAIT) {
       const [p, model] = queue[i++];
       const ctrl = new AbortController();
       started.push(ctrl);
-      live.set(ctrl, [p, model]);
       const began = Date.now();
+      live.set(ctrl, [p, model, began]);
+      trace('старт', `${p.id}/${model}`, body.tools ? 'с инструментами' : '');
       callUpstream(p, model, body, p.kind === 'local' ? 240_000 : firstTokenMs, ctrl.signal).then((out) => {
         if (done) return;
         done = true;
+        trace('первым', `${p.id}/${model}`, Date.now() - began);
         clearTimeout(timer);
         live.delete(ctrl);
         if (body.stream) noteSpeed(p.id, model, Date.now() - began);
-        for (const [c, [lp, lm]] of live) {
+        for (const [c, [lp, lm, since]] of live) {
           c.abort();
           countRequest(lp.id, lm);
           skipped.push(lp.id);
-          // Обогнали: пять минут не ждём эту модель, чтобы не терять время на каждом вопросе
-          tooSlow(lp.id, lm);
-          learn(`${body.stream ? '' : 'step:'}${lp.id}/${lm}`, 30_000);
+          lag(lp, lm, since);
         }
         resolve({ out, p, model, skipped, took: Date.now() - began });
       }, (e) => {
+        if (evicted.has(ctrl)) return;
         live.delete(ctrl);
         if (done) return;
+        trace('отказ', `${p.id}/${model}`, Date.now() - began, e.status || e.name, e.message.slice(0, 140));
         pauseAfter(p, model, e);
-        if (e.name === 'AbortError') learn(`${body.stream ? '' : 'step:'}${p.id}/${model}`, 30_000);
+        if (e.name === 'AbortError') learn(`${body.tools ? 'step:' : ''}${p.id}/${model}`, 30_000);
         skipped.push(p.id);
         last = [p, e];
         next();
@@ -350,55 +370,153 @@ async function families() {
   }
   return [...map.values()].sort((a, b) => b.mind - a.mind || a.key.localeCompare(b.key));
 }
+// Насколько модели можно доверить ход: проверенная и быстрая 1, неизвестная 0.75, молчащая почти 0
+const calm = (ms, power = 1) => (!ms ? 0.75 : ms > 15_000 ? 0.05 : 1 / (1 + Math.max(0, ms - 1500) / 14_000)) ** power;
 const TASKS = {
-  best: (f) => (f.mind ? Math.max(0.1, f.mind - Math.min(f.ms, 30_000) / 1500) : 0), // очень медленные уступают место
-  code: (f) => (f.code ? Math.max(0.1, f.code - 1000 + f.mind - Math.min(f.ms, 30_000) / 200) : 0),
+  best: (f) => (f.mind ? f.mind * calm(f.ms) : 0),
+  code: (f) => (f.code ? (f.code - 1000 + f.mind) * calm(f.ms) : 0),
   fast: (f) => (f.ms && f.ms < 1500 && f.mind ? 3000 - f.ms + f.mind * 40 : 0),
-  photo: (f) => (f.sees && f.mind ? Math.max(0.1, f.mind - Math.min(f.ms, 30_000) / 1500) : 0),
+  photo: (f) => (f.sees && f.mind ? f.mind * calm(f.ms) : 0),
   // Агент делает десятки шагов, поэтому секунда на шаг для него важнее лишнего балла
-  agent: (f) => (f.tools !== false && f.code ? Math.max(1, f.code - 1000 + f.mind * 6 - Math.min(f.stepMs || f.ms || 4000, 20_000) / 30) : 0),
-  screen: (f) => (f.sees && f.tools !== false && f.mind ? Math.max(1, f.mind * 10 - Math.min(f.stepMs || f.ms || 4000, 20_000) / 30) : 0),
+  agent: (f) => (f.code ? (f.code - 1000 + f.mind * 6) * calm(f.stepMs || f.ms, 1.6) : 0),
+  // На экране важнее всего темп: каждый ход виден человеку
+  screen: (f) => (f.sees && f.mind > 8 ? (f.mind + 25) * calm(f.stepMs || f.ms, 2.6) : 0),
 };
 const toQueue = (sources) => sources.map((s) => [byId.get(s.provider), s.id.slice(s.provider.length + 1)]);
 // Сначала сильнейшие для этой задачи, затем проверенный запасной список
-async function queueFor(task, count = 6) {
-  const list = (await families()).filter((f) => !f.local && TASKS[task](f) > 0).sort((a, b) => TASKS[task](b) - TASKS[task](a)).slice(0, count);
+async function queueFor(task, { count = 6, tools = false, sees = false } = {}) {
+  const all = await families();
+  const fits = (f) => (!tools || f.tools !== false) && (!sees || f.sees);
+  const list = all.filter((f) => !f.local && fits(f) && TASKS[task](f) > 0).sort((a, b) => TASKS[task](b) - TASKS[task](a)).slice(0, count);
   const main = toQueue(list.flatMap((f) => f.sources.filter((s) => !WEAK_SOURCES.includes(s.provider)).slice(0, 2)));
-  const spare = await autoCandidates(['photo', 'screen'].includes(task) ? AUTO_VISION : AUTO);
+  const known = new Map(all.flatMap((f) => f.sources.map((s) => [s.id, f])));
+  const spare = (await autoCandidates(sees || ['photo', 'screen'].includes(task) ? AUTO_VISION : AUTO)).filter(([p, m]) => { const f = known.get(`${p.id}/${m}`); return !f || fits(f); });
   const seen = new Set();
-  return [...main, ...spare].filter(([p, m]) => { const id = `${p.id}/${m}`; return !seen.has(id) && seen.add(id) && !pauseOf(p.id, m) && !isSpent(p, m); });
+  return [...main, ...spare].filter(([p, m]) => { const id = `${p.id}/${m}`; return !seen.has(id) && seen.add(id); });
+}
+const isFree = ([p, m]) => !pauseOf(p.id, m) && !isSpent(p, m);
+const seesImage = (messages) => messages.some((m) => Array.isArray(m.content) && m.content.some((c) => c.type === 'image_url'));
+
+// Кто может ответить на этот запрос, по порядку. Занятые и исчерпанные тоже в списке: вызывающий решает, ждать ли их
+async function pick(wanted, { image = false, need = '', tools = false } = {}) {
+  if (wanted.startsWith('family/')) {
+    const f = (await families()).find((x) => x.key === wanted.slice(7));
+    if (!f) throw Object.assign(new Error('Эта модель больше не доступна. Выберите другую'), { http: 400 });
+    return toQueue(f.sources);
+  }
+  if (wanted === 'auto' || wanted.startsWith('auto/')) {
+    const task = need || (image ? 'photo' : wanted.slice(5) || 'best');
+    if (!TASKS[task]) throw Object.assign(new Error(`Неизвестная задача: ${task}`), { http: 400 });
+    return queueFor(task, { count: tools ? 14 : 6, tools, sees: image });
+  }
+  const at = wanted.indexOf('/');
+  const p = byId.get(wanted.slice(0, at));
+  const model = wanted.slice(at + 1);
+  if (at < 1 || !p) throw Object.assign(new Error(`Неизвестная модель: ${wanted}`), { http: 400 });
+  if (!isReady(p)) throw Object.assign(new Error(`Для ${p.name} не добавлен ключ`), { http: 401 });
+  // Не даём бесплатному источнику уйти на платную модель
+  if (p.kind === 'free' && !(await getModels(p)).list.includes(model)) throw Object.assign(new Error(`Модели ${model} нет среди бесплатных у ${p.name}`), { http: 400 });
+  return [[p, model]];
+}
+
+// Собирает потоковый ответ: текст, размышления, вызовы инструментов
+async function readAnswer(out, onText = () => {}, onThink = () => {}, onTool = () => {}) {
+  if (out.json) { const j = JSON.parse(out.json); const m = j.choices[0].message; onText(m.content || ''); return { message: m, usage: j.usage }; }
+  const dec = new TextDecoder();
+  const calls = [];
+  let buf = ''; let raw = ''; let usage; let shown = 0; let mused = 0; let error = '';
+  const say = () => {
+    // Некоторые модели пишут размышления прямо в ответ
+    const t = raw.match(/^\s*<(?:think|thought)>([\s\S]*?)(?:<\/(?:think|thought)>([\s\S]*)|$)/);
+    if (!t && /^\s*<\w{0,7}$/.test(raw)) return;
+    const text = t ? (t[2] || '').trimStart() : raw;
+    if (t && t[1].length > mused) { onThink(t[1].slice(mused)); mused = t[1].length; }
+    if (text.length > shown) { onText(text.slice(shown)); shown = text.length; }
+    return text;
+  };
+  const take = (chunk) => {
+    buf += dec.decode(chunk, { stream: true });
+    const lines = buf.split('\n');
+    buf = lines.pop();
+    for (const line of lines) {
+      if (!line.startsWith('data:')) continue;
+      let j;
+      try { j = JSON.parse(line.slice(5)); } catch { continue; }
+      if (j.error) { error = j.error.message || 'Ответ оборвался'; continue; }
+      if (j.usage) usage = j.usage;
+      const d = j.choices?.[0]?.delta;
+      if (!d) continue;
+      if (d.reasoning || d.reasoning_content) onThink(d.reasoning || d.reasoning_content);
+      if (typeof d.content === 'string' && d.content) { raw += d.content; say(); }
+      if (d.tool_calls?.length) onTool(calls.at(-1)?.function.name || d.tool_calls[0].function?.name || '', calls.reduce((a, c) => a + c.function.arguments.length, 0));
+      for (const c of d.tool_calls || []) {
+        // Обычно куски одного вызова связаны номером, но некоторые сервисы присылают вызов целиком и без номера
+        const old = c.index !== undefined ? calls.find((x) => x.index === c.index && (!c.id || !x.id || x.id === c.id)) : c.id ? calls.find((x) => x.id === c.id) : c.function?.name ? null : calls.at(-1);
+        if (old) { if (c.function?.arguments) old.function.arguments += c.function.arguments; if (c.function?.name && !old.function.name) old.function.name = c.function.name; if (c.extra_content) old.extra_content = c.extra_content; } else calls.push({ index: c.index, id: c.id || `call_${calls.length}_${Date.now()}`, type: 'function', function: { name: c.function?.name || '', arguments: c.function?.arguments || '' }, ...(c.extra_content && { extra_content: c.extra_content }) });
+      }
+    }
+  };
+  for (const b of out.head) take(b);
+  while (out.reader) {
+    let timer;
+    // Начала и замолчала: не ждём вечно, работу подхватит другая
+    const quiet = new Promise((_, no) => { timer = setTimeout(() => no(new UpstreamError(504, 'Модель замолчала посреди ответа')), 25_000); });
+    try { const { done, value } = await Promise.race([out.reader.read(), quiet]); if (done) break; take(value); } catch (e) { out.reader.cancel().catch(() => {}); throw e; } finally { clearTimeout(timer); }
+  }
+  if (buf) take(Buffer.from('\n'));
+  if (error && !raw && !calls.length) throw new UpstreamError(502, error);
+  const text = say() ?? raw;
+  return { message: { role: 'assistant', content: text, ...(calls.length && { tool_calls: calls.map(({ index, ...c }) => c) }) }, usage };
+}
+
+// Один ход разговора. Если все заняты ненадолго, ждём и пробуем снова, а не сдаёмся
+async function think({ messages, retry, tools = [], model = 'auto', need = '', prefer = '', chat: chatId = '', kind = 'chat', signal, onText, onThink, onTool, onReset = () => {}, onWait = () => {} }) {
+  const id = ([p, m]) => `${p.id}/${m}`;
+  let last;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const all = await pick(model, { image: seesImage(messages), need, tools: tools.length > 0 });
+    let queue = all.filter(isFree);
+    // Удачную модель держим до конца работы: она уже в курсе дела
+    if (prefer) queue = [...queue.filter((q) => id(q) === prefer), ...queue.filter((q) => id(q) !== prefer)];
+    if (queue.length) {
+      const began = Date.now();
+      const { out, p, model: name, last: failed } = await race(queue, { messages, stream: true, ...(tools.length && { tools, tool_choice: 'auto' }) }, 60_000, signal, need === 'screen' ? 3500 : AUTO_WAIT);
+      if (signal.aborted) throw new Error('Остановлено');
+      if (out) {
+        let got;
+        try { got = await readAnswer(out, onText, onThink, onTool); } catch (e) { if (signal.aborted) throw new Error('Остановлено'); trace('обрыв', id([p, name]), e.message); if (attempt < 4) { onReset(); last = [p, e]; tooSlow(p.id, name); continue; } throw new Error('Связь оборвалась посреди ответа'); }
+        const ms = Date.now() - began;
+        trace('ответ готов', id([p, name]), ms, 'символов', got.message.content.length, 'вызовов', got.message.tool_calls?.length || 0, JSON.stringify(got.usage || {}).slice(0, 160));
+        countRequest(p.id, name);
+        pauses.delete(id([p, name]));
+        if (p.id === 'openrouter') { const l = liveQuota.get('openrouter'); if (l) l.at = 0; }
+        const tokens = spend.add({ provider: p.id, model: name, kind, chat: chatId, usage: got.usage, input: [messages, tools], output: got.message });
+        // Длинный ответ не делает модель медленной: судим по темпу
+        if (tools.length) learn(`step:${id([p, name])}`, ms / Math.max(1, tokens.out / 350));
+        return { message: got.message, via: id([p, name]), ms, tokens };
+      }
+      last = failed;
+      if (retry && [400, 413].includes(last?.[1]?.status)) { messages = retry(); retry = null; continue; }
+    }
+    const soon = Math.min(...all.map(([p, m]) => (isSpent(p, m) ? Infinity : pauseOf(p.id, m)?.until ?? Date.now() + 5000)));
+    const seconds = Math.ceil((soon - Date.now()) / 1000);
+    if (attempt === 4 || !(seconds <= 90)) break;
+    onWait(Math.max(2, seconds));
+    await new Promise((ok) => { const t = setTimeout(ok, Math.max(2, seconds) * 1000); signal.addEventListener('abort', () => { clearTimeout(t); ok(); }, { once: true }); });
+    if (signal.aborted) throw new Error('Остановлено');
+  }
+  const own = !/^auto/.test(model);
+  throw new Error(`${own ? 'Выбранная модель сейчас не отвечает. Переключитесь на «Авто» или подождите.' : 'Все подключённые модели сейчас заняты. Подождите пару минут или добавьте ещё один бесплатный ключ в «Настройках».'}${last ? ` Последней отказала ${last[0].name}: ${explain(last[1])}` : ''}`);
 }
 
 async function chat(req, res) {
   const body = await readBody(req);
   if (!Array.isArray(body.messages) || !body.messages.length) return sendError(res, 400, 'Нет сообщений');
   const wanted = String(body.model || 'auto');
-  const isFamily = wanted.startsWith('family/');
-  const isAuto = isFamily || wanted === 'auto' || wanted.startsWith('auto/');
-  let queue;
-  if (isFamily) {
-    const f = (await families()).find((x) => x.key === wanted.slice(7));
-    if (!f) return sendError(res, 400, 'Эта модель больше не доступна. Выберите другую');
-    queue = toQueue(f.sources);
-    const free = queue.filter(([p, m]) => !pauseOf(p.id, m) && !isSpent(p, m));
-    if (free.length) queue = free;
-    else queue = queue.slice(0, 1);
-  } else if (isAuto) {
-    const hasImage = body.messages.some((m) => Array.isArray(m.content) && m.content.some((c) => c.type === 'image_url'));
-    const task = hasImage ? 'photo' : wanted.slice(5) || 'best';
-    if (!TASKS[task]) return sendError(res, 400, `Неизвестная задача: ${task}`);
-    queue = await queueFor(task);
-    if (!queue.length) return sendError(res, 429, 'Все бесплатные источники сейчас на паузе. Подождите минуту или добавьте ещё один ключ.');
-  } else {
-    const cut = wanted.indexOf('/');
-    const p = byId.get(wanted.slice(0, cut));
-    const model = wanted.slice(cut + 1);
-    if (cut < 1 || !p) return sendError(res, 400, `Неизвестная модель: ${wanted}`);
-    if (!isReady(p)) return sendError(res, 401, `Для ${p.name} не добавлен ключ`);
-    // Не даём бесплатному источнику уйти на платную модель
-    if (p.kind === 'free' && !(await getModels(p)).list.includes(model)) return sendError(res, 400, `Модели ${model} нет среди бесплатных у ${p.name}`);
-    queue = [[p, model]];
-  }
+  const isAuto = /^(auto$|auto\/|family\/)/.test(wanted);
+  const all = await pick(wanted, { image: seesImage(body.messages), tools: Boolean(body.tools?.length) });
+  const queue = !isAuto || (wanted.startsWith('family/') && !all.some(isFree)) ? all.slice(0, 1) : all.filter(isFree);
+  if (!queue.length) return sendError(res, 429, 'Все бесплатные источники сейчас на паузе. Подождите минуту или добавьте ещё один ключ.');
 
   const gone = new AbortController();
   res.on('close', () => gone.abort());
@@ -409,18 +527,24 @@ async function chat(req, res) {
     pauses.delete(`${winner.id}/${model}`);
     if (winner.id === 'openrouter') { const l = liveQuota.get('openrouter'); if (l) l.at = 0; }
     const headers = { 'x-routed-via': encodeURIComponent(`${winner.id}/${model}`), 'x-skipped': skipped.join(','), 'cache-control': 'no-store' };
-    if (out.json) { res.writeHead(200, { ...headers, 'content-type': 'application/json; charset=utf-8' }); return res.end(out.json); }
+    const kind = String(req.headers['x-rafferty'] || 'api').slice(0, 12);
+    if (out.json) { const j = JSON.parse(out.json); spend.add({ provider: winner.id, model, kind, usage: j.usage, input: body.messages, output: j.choices?.[0]?.message }); res.writeHead(200, { ...headers, 'content-type': 'application/json; charset=utf-8' }); return res.end(out.json); }
+    let seenText = '';
+    const note = (b) => { if (seenText.length < 3_000_000) seenText += Buffer.from(b).toString('utf8'); };
     res.writeHead(200, { ...headers, 'content-type': 'text/event-stream; charset=utf-8' });
-    for (const b of out.head) res.write(b);
+    for (const b of out.head) { note(b); res.write(b); }
     try {
       while (out.reader) {
         const { done, value } = await out.reader.read();
         if (done) break;
+        note(value);
         res.write(value);
       }
     } catch {
       if (!gone.signal.aborted) res.write(`data: ${JSON.stringify({ error: { message: 'Связь оборвалась, ответ неполный' } })}\n\n`);
     }
+    const lines = seenText.split('\n').filter((l) => l.startsWith('data: {')).map((l) => { try { return JSON.parse(l.slice(6)); } catch { return {}; } });
+    spend.add({ provider: winner.id, model, kind, usage: lines.findLast((j) => j.usage)?.usage, input: body.messages, output: lines.map((j) => j.choices?.[0]?.delta?.content || '').join('') });
     return res.end();
   }
   const [p, e] = last;
@@ -476,23 +600,10 @@ async function state() {
   }));
 }
 
-const agents = createAgents({
-  dataDir: DATA, readJson, writeJson,
-  // Агенту нужна модель, которая умеет вызывать инструменты. Удачную держим до конца задачи
-  async think({ messages, tools, screen, prefer, signal }) {
-    let queue = await queueFor(screen ? 'screen' : 'agent', 8);
-    const id = ([p, m]) => `${p.id}/${m}`;
-    if (prefer && !pauseOf(...prefer.split(/\/(.*)/s))) queue = [...queue.filter((q) => id(q) === prefer), ...queue.filter((q) => id(q) !== prefer)];
-    if (!queue.length) throw new Error('Все бесплатные модели сейчас на паузе. Подождите минуту или подключите ещё одну');
-    const { out, p, model, last, took } = await race(queue, { messages, tools, tool_choice: 'auto', stream: false }, 90_000, signal, 7000);
-    if (signal.aborted) throw new Error('Остановлено');
-    if (out) { learn(`step:${p.id}/${model}`, took); }
-    if (!out) throw new Error(last ? `Ни одна модель не ответила. ${last[0].name}. ${explain(last[1])}` : 'Ни одна модель не ответила');
-    countRequest(p.id, model);
-    return { message: JSON.parse(out.json).choices[0].message, via: `${p.id}/${model}` };
-  },
-});
-export { agents };
+const chats = createChats({ dataDir: DATA, readJson, writeJson, think, images, ...(process.env.WORK_ROOT && { workRoot: process.env.WORK_ROOT }) });
+export { chats };
+const finish = () => { spend.flush(); };
+export { finish };
 
 async function saveKey(req, res, id) {
   const p = byId.get(id);
@@ -588,7 +699,7 @@ async function readBody(req) {
 
 const FILES = {
   '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'],
-  '/md.js': ['md.js', 'text/javascript'], '/agents.js': ['agents.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'], '/motion.css': ['motion.css', 'text/css'], '/icon.svg': ['icon.svg', 'image/svg+xml'],
+  '/md.js': ['md.js', 'text/javascript'], '/chat.js': ['chat.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'], '/motion.css': ['motion.css', 'text/css'], '/icon.svg': ['icon.svg', 'image/svg+xml'],
 };
 
 // Страницы из интернета не должны тратить ваши лимиты и менять ключи,
@@ -627,7 +738,20 @@ export const server = http.createServer(async (req, res) => {
       return send(res, 200, { ok: true });
     }
     if (pathname === '/api/families' && req.method === 'GET') return send(res, 200, await families());
-    if (pathname.startsWith('/api/agent') && await agents.handle(req, res, pathname, { send, sendError, readBody })) return;
+    if (req.method === 'GET' && pathname === '/api/usage') {
+      const u = spend.report();
+      return send(res, 200, { ...u, chats: u.chats.map((c) => ({ ...c, title: chats.title(c.id) || 'Удалённый чат' })) });
+    }
+    if (pathname.startsWith('/preview/') && req.method === 'GET') {
+      // Страницы от модели живут отдельно: своих данных программы не видят и в сеть ничего не отправляют
+      const page = chats.pageFile(pathname.slice(9));
+      if (!page) return sendError(res, 404, 'Страница не найдена');
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'content-security-policy': "sandbox allow-scripts allow-modals allow-pointer-lock; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://unpkg.com; style-src 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://unpkg.com; font-src data: https://fonts.gstatic.com https://cdn.jsdelivr.net; img-src data: blob:; media-src data: blob:; form-action 'none'; base-uri 'none'" });
+      return res.end(fs.readFileSync(page));
+    }
+    const photo = req.method === 'GET' && pathname.startsWith('/attached/') && chats.photoFile(pathname.slice(10));
+    if (photo) { res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': 'private, max-age=31536000, immutable', 'x-content-type-options': 'nosniff' }); return res.end(fs.readFileSync(photo)); }
+    if (await chats.handle(req, res, pathname, { send, readBody })) return;
     if (pathname === '/api/voice' && req.method === 'POST') return send(res, 200, { text: await hear(await readRaw(req)) });
     if (pathname === '/api/images') {
       if (req.method === 'GET') return send(res, 200, { engines: images.engines(), items: images.list() });
@@ -656,7 +780,28 @@ export const server = http.createServer(async (req, res) => {
   }
 });
 
+// Короткая проверка, кто из сильных сейчас отвечает: по одному крошечному запросу, не чаще раза в шесть часов
+async function scout() {
+  const seen = readJson('scout.json', {});
+  const list = [];
+  const all = (await families()).filter((f) => !f.local && f.mind);
+  for (const t of ['best', 'agent', 'screen']) for (const f of all.filter((x) => TASKS[t](x) > 0).sort((a, b) => TASKS[t](b) - TASKS[t](a)).slice(0, 7)) for (const x of f.sources.filter((y) => !WEAK_SOURCES.includes(y.provider)).slice(0, 2)) if (!list.includes(x)) list.push(x);
+  await Promise.all(list.filter((x) => Date.now() - (seen[x.id] || 0) > 6 * 3600_000 && !x.paused).slice(0, 14).map(async (x) => {
+    const p = byId.get(x.provider);
+    const model = x.id.slice(p.id.length + 1);
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 9000);
+    const began = Date.now();
+    seen[x.id] = began;
+    countRequest(p.id, model);
+    try { await callUpstream(p, model, { stream: true, messages: [{ role: 'user', content: 'Reply with one word: ok' }] }, 9000, ctrl.signal); noteSpeed(p.id, model, Date.now() - began); } catch (e) { trace('проверка', x.id, e.status || e.name); if (e.status) pauseAfter(p, model, e); else { tooSlow(p.id, model); learn(x.id, 30_000); } } finally { clearTimeout(timer); ctrl.abort(); }
+    trace('проверка', x.id, Date.now() - began);
+  }));
+  writeJson('scout.json', seen);
+}
+
 export function warmUp() {
+  setTimeout(() => scout().catch(() => {}), 1200);
   if (installed().ollama) ensureOllama().catch((e) => console.log(e.message));
   state().catch(() => {});
 }
@@ -665,7 +810,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const url = `http://localhost:${PORT}`;
   const open = () => process.argv.includes('--open') && spawn('cmd', ['/c', 'start', '', url], { stdio: 'ignore' });
   // Закрываем движки вместе с программой
-  for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK']) process.on(s, () => process.exit(0));
+  for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK']) process.on(s, () => { chats.stopAll(); finish(); process.exit(0); });
   server.on('error', (e) => {
     if (e.code !== 'EADDRINUSE') throw e;
     console.log(`Порт ${PORT} занят. Скорее всего, программа уже запущена: ${url}`);

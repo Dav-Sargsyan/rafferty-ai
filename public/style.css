@@ -63,7 +63,7 @@ svg { width: 20px; height: 20px; flex: none; stroke: currentColor; fill: none; s
 
 main { flex: 1; min-width: 0; display: flex; flex-direction: column; height: 100dvh; }
 .top { display: flex; align-items: center; gap: 4px; padding: 8px 10px; min-height: 52px; }
-.top .icon { display: none; }
+.top .icon:not(.stay) { display: none; }
 .closed .top .icon { display: grid; }
 .title { font-weight: 500; font-size: 15px; padding: 0 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .view { flex: 1; min-height: 0; display: flex; flex-direction: column; }

@@ -13,7 +13,8 @@ app.setPath('userData', process.env.RAFFERTY_HOME || path.join(process.env.LOCAL
 
 let win;
 let overlay;
-let agents;
+let chats;
+let finish = () => {};
 let updater;
 let leaving = false; // Windows выключается: установку не начинаем
 if (!app.requestSingleInstanceLock()) app.quit();
@@ -29,7 +30,8 @@ async function start() {
   process.env.OFFLINE_DIR = path.join(home, 'offline');
   if (safeStorage.isEncryptionAvailable()) globalThis.raffertySecrets = { on: (s) => safeStorage.encryptString(s).toString('base64'), off: (s) => safeStorage.decryptString(Buffer.from(s, 'base64')) };
   const core = await import('./server.mjs');
-  agents = core.agents;
+  chats = core.chats;
+  finish = core.finish;
   const port = await listen(core.server);
   const origin = `http://localhost:${port}`;
   core.warmUp();
@@ -53,9 +55,11 @@ async function start() {
   const own = (e) => ours(e.senderFrame?.url || '');
   ipcMain.handle('pick-folder', async (e) => (own(e) ? (await dialog.showOpenDialog(win, { title: 'Папка проекта', properties: ['openDirectory', 'createDirectory'] })).filePaths[0] : undefined));
   ipcMain.on('theme', (e, t) => { if (own(e)) nativeTheme.themeSource = { light: 'light', dark: 'dark' }[t] || 'system'; });
-  ipcMain.on('stop', (e) => { if (e.sender === overlay?.webContents) agents.stopAll(); });
-  globalShortcut.register('Control+Alt+Q', () => agents.stopAll());
-  agents.events.on('status', watch);
+  ipcMain.on('stop', (e) => { if (e.sender === overlay?.webContents) chats.stopAll(); });
+  globalShortcut.register('Control+Alt+Q', () => chats.stopAll());
+  chats.events.on('screen', (on) => { holding = on; watch(on); });
+  // Модель ждёт ответа: показываем окно, после ответа снова убираем
+  chats.events.on('event', (e) => { if (holding && e.meta && (e.meta.status === 'waiting') !== asking) { asking = e.meta.status === 'waiting'; watch(!asking); } });
 
   updater = createUpdater({ version: app.getVersion(), dir: path.join(home, 'updates'), get: (url, o) => net.fetch(url, o), onChange: (s) => { if (!win.isDestroyed()) win.webContents.send('update', s); } });
   ipcMain.handle('update-state', (e) => (own(e) ? updater.state() : null));
@@ -82,11 +86,13 @@ async function listen(server) {
 }
 
 // Пока агент управляет компьютером, наше окно свёрнуто, а сверху видна плашка со «Стоп»
-function watch(task) {
-  if (task.kind !== 'screen' || !win || win.isDestroyed()) return;
-  if (task.status === 'working') { showOverlay(); win.minimize(); } else {
+let holding = false;
+let asking = false;
+function watch(on) {
+  if (!win || win.isDestroyed()) return;
+  if (on) { asking = false; showOverlay(); win.minimize(); } else {
     if (overlay && !overlay.isDestroyed()) overlay.hide();
-    win.restore();
+    if (win.isMinimized()) win.restore();
     win.show();
     win.focus();
   }
@@ -115,5 +121,5 @@ function install(relaunch) {
   if (relaunch) app.quit();
 }
 
-app.on('will-quit', () => { agents?.stopAll(); globalShortcut.unregisterAll(); install(false); });
+app.on('will-quit', () => { chats?.stopAll(); finish(); globalShortcut.unregisterAll(); install(false); });
 app.on('window-all-closed', () => app.quit());

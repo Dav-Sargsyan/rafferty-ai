@@ -15,7 +15,7 @@ const textOut = (m) => {
 export const PROVIDERS = [
   // Работают сразу, без ключа
   {
-    id: 'kilo', name: 'Kilo', kind: 'free', keyless: true,
+    id: 'kilo', name: 'Kilo', kind: 'free', keyless: true, scope: 'model',
     base: 'https://api.kilo.ai/api/gateway', modelsUrl: 'https://api.kilo.ai/api/gateway/models',
     filter: (m) => m.isFree === true && textOut(m),
     keyUrl: 'https://app.kilo.ai', limit: 'Общий лимит на ваш IP, точная цифра не публикуется',

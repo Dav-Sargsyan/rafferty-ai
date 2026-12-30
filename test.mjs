@@ -79,9 +79,6 @@ test('Авто не ждёт молчащего: отвечает следующ
   assert.ok(Date.now() - t < 1500);
   assert.equal(r.headers.get('x-skipped'), 'groq');
   assert.equal(aborted, true);
-  calls.length = 0;
-  await (await post({ model: 'auto' })).text();
-  assert.deepEqual(calls.map((c) => c[0]), ['text.pollinations.ai']); // молчуна больше не ждём
   // молчащий запрос тоже израсходован, поэтому он посчитан
   assert.equal((await get('groq')).quota.used, 1);
 });

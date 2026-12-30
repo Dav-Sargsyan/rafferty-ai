@@ -23,7 +23,7 @@ console.log(await js(`(async()=>{const st=await(await fetch('/api/state')).json(
 const keys = fs.readFileSync(path.join(home, 'data', 'keys.json'), 'utf8');
 console.log('ключ на диске зашифрован:', !keys.includes('proverka') && keys.includes('sealed'));
 await js(`document.querySelector('#chatInput').value='Привет! Ответь одним коротким предложением.';document.querySelector('#chatForm').requestSubmit();1`);
-console.log(await js(`(async()=>{const t=Date.now();while(!document.querySelector('.bot .acts')&&Date.now()-t<20000)await new Promise(r=>setTimeout(r,200));return (Date.now()-t)+' мс: '+document.querySelector('.bot')?.innerText})()`));
+console.log(await js(`(async()=>{const t=Date.now();while(!document.querySelector('.bot .via')&&Date.now()-t<20000)await new Promise(r=>setTimeout(r,200));return (Date.now()-t)+' мс: '+document.querySelector('.bot:last-of-type')?.innerText})()`));
 await js(`document.querySelector('[data-view=models]').click();1`);
 await js(`new Promise(r=>setTimeout(()=>{document.querySelectorAll('#modelTabs button')[5].click();setTimeout(r,1500)},900))`);
 await shot('app-2.png');

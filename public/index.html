@@ -16,11 +16,12 @@
     </div>
     <nav class="nav" aria-label="Разделы">
       <button type="button" id="newChat" data-icon="edit"><span>Новый чат</span></button>
-      <button type="button" data-view="agents" data-icon="spark"><span>Агенты</span></button>
+      <button type="button" id="search" data-icon="search"><span>Поиск</span><kbd>Ctrl K</kbd></button>
       <button type="button" data-view="images" data-icon="image"><span>Картинки</span></button>
       <button type="button" data-view="compare" data-icon="columns"><span>Сравнение</span></button>
       <button type="button" data-view="models" data-icon="rank"><span>Модели</span></button>
-      <button type="button" data-view="hub" data-icon="plug"><span>Подключения</span></button>
+      <button type="button" data-view="limits" data-icon="meter"><span>Лимиты</span></button>
+      <button type="button" data-view="hub" data-icon="gear"><span>Настройки</span></button>
     </nav>
     <div class="chats" id="chats"></div>
     <button class="update" id="update" type="button" hidden></button>
@@ -32,6 +33,8 @@
     <header class="top">
       <button class="icon" id="expand" type="button" data-icon="panel" aria-label="Показать панель"></button>
       <span class="title" id="title"></span>
+      <button class="icon stay" id="chatMenu" type="button" data-icon="dots" aria-label="Действия с чатом" hidden></button>
+      <span class="gap"></span>
       <button class="icon" id="newChat2" type="button" data-icon="edit" aria-label="Новый чат"></button>
     </header>
 
@@ -39,21 +42,25 @@
       <div class="scroll" id="chatScroll"><div class="thread" id="thread"></div></div>
       <div class="hello"><span class="mark big" id="markBig"></span><h1 id="helloText"></h1></div>
       <div class="dock">
+        <div class="plan" id="plan" hidden></div>
         <form class="composer" id="chatForm">
-          <div class="attached" id="attached" hidden></div>
+          <div class="chips" id="chips" hidden></div>
           <textarea id="chatInput" rows="1" aria-label="Сообщение"></textarea>
           <div class="tools">
-            <button class="icon" id="attach" type="button" data-icon="plus" aria-label="Приложить фото" title="Приложить фото"></button>
-            <button class="toggle" id="draw" type="button" data-icon="brush" aria-pressed="false" aria-label="Нарисовать картинку"><span>Картинка</span></button>
+            <button class="icon" id="attach" type="button" data-icon="plus" aria-label="Добавить" title="Добавить" aria-haspopup="dialog"></button>
+            <button class="toggle" id="draw" type="button" aria-pressed="true" title="Выключить рисование" data-icon="brush" hidden><span>Картинка</span></button>
             <button class="toggle" id="size" type="button" title="Форма картинки" hidden></button>
+            <button class="toggle" id="place" type="button" aria-haspopup="dialog" hidden></button>
+            <button class="toggle" id="mode" type="button" title="Когда спрашивать разрешение" aria-haspopup="dialog" hidden></button>
             <span class="gap"></span>
             <button class="pick" id="pickOne" type="button" aria-haspopup="dialog"></button>
             <button class="icon" id="mic" type="button" data-icon="mic" aria-label="Надиктовать" title="Надиктовать" hidden></button>
             <button class="send" id="chatSend" type="submit"></button>
           </div>
-          <input type="file" id="file" accept="image/*" hidden>
+          <input type="file" id="file" multiple hidden>
         </form>
         <div class="ideas" id="ideas"></div>
+        <div class="project-home" id="projectHome" hidden></div>
         <button class="tip" id="tip" type="button" hidden>Подключите бесплатные ключи Gemini, Groq и OpenRouter: ответы станут умнее, а лимитов хватит надолго</button>
       </div>
     </section>
@@ -79,17 +86,21 @@
     <section class="view" id="view-models" hidden>
       <div class="scroll" id="modelScroll"><div class="page" id="models"></div></div>
     </section>
-    <section class="view" id="view-agents" hidden></section>
+    <section class="view" id="view-limits" hidden>
+      <div class="scroll"><div class="page" id="limits"></div></div>
+    </section>
     <section class="view" id="view-hub" hidden>
       <div class="scroll" id="hubScroll"><div class="page" id="hub"></div></div>
     </section>
   </main>
+  <aside class="pane" id="pane" hidden></aside>
 
   <dialog id="picker" class="menu" aria-label="Выбор модели">
     <input id="pickSearch" type="search" placeholder="Поиск" aria-label="Поиск модели" autocomplete="off">
     <div id="pickTabs"></div>
     <div id="pickList" class="picklist"></div>
   </dialog>
+  <dialog id="menu" class="menu small" aria-label="Меню"></dialog>
   <dialog id="box" class="box"></dialog>
   <div id="toast" role="status"></div>
   <script src="/app.js" type="module"></script>
