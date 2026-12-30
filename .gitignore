@@ -1,0 +1,12 @@
+data/
+offline/
+demo/
+.test-*/
+desktop/.test-*/
+desktop/node_modules/
+desktop/out/
+desktop/tools/
+.claude/
+*.log
+keys.json
+.env*

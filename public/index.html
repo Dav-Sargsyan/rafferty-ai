@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Rafferty AI</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/motion.css">
+</head>
+<body>
+  <aside class="side" id="side">
+    <div class="side-top">
+      <span class="brand"><span class="mark" id="mark"></span>Rafferty AI</span>
+      <button class="icon" id="collapse" type="button" data-icon="panel" aria-label="Скрыть панель"></button>
+    </div>
+    <nav class="nav" aria-label="Разделы">
+      <button type="button" id="newChat" data-icon="edit"><span>Новый чат</span></button>
+      <button type="button" data-view="agents" data-icon="spark"><span>Агенты</span></button>
+      <button type="button" data-view="images" data-icon="image"><span>Картинки</span></button>
+      <button type="button" data-view="compare" data-icon="columns"><span>Сравнение</span></button>
+      <button type="button" data-view="models" data-icon="rank"><span>Модели</span></button>
+      <button type="button" data-view="hub" data-icon="plug"><span>Подключения</span></button>
+    </nav>
+    <div class="chats" id="chats"></div>
+    <button class="update" id="update" type="button" hidden></button>
+    <button class="theme" id="theme" type="button"></button>
+  </aside>
+  <div class="shade" id="shade"></div>
+
+  <main>
+    <header class="top">
+      <button class="icon" id="expand" type="button" data-icon="panel" aria-label="Показать панель"></button>
+      <span class="title" id="title"></span>
+      <button class="icon" id="newChat2" type="button" data-icon="edit" aria-label="Новый чат"></button>
+    </header>
+
+    <section class="view home" id="view-chat">
+      <div class="scroll" id="chatScroll"><div class="thread" id="thread"></div></div>
+      <div class="hello"><span class="mark big" id="markBig"></span><h1 id="helloText"></h1></div>
+      <div class="dock">
+        <form class="composer" id="chatForm">
+          <div class="attached" id="attached" hidden></div>
+          <textarea id="chatInput" rows="1" aria-label="Сообщение"></textarea>
+          <div class="tools">
+            <button class="icon" id="attach" type="button" data-icon="plus" aria-label="Приложить фото" title="Приложить фото"></button>
+            <button class="toggle" id="draw" type="button" data-icon="brush" aria-pressed="false" aria-label="Нарисовать картинку"><span>Картинка</span></button>
+            <button class="toggle" id="size" type="button" title="Форма картинки" hidden></button>
+            <span class="gap"></span>
+            <button class="pick" id="pickOne" type="button" aria-haspopup="dialog"></button>
+            <button class="icon" id="mic" type="button" data-icon="mic" aria-label="Надиктовать" title="Надиктовать" hidden></button>
+            <button class="send" id="chatSend" type="submit"></button>
+          </div>
+          <input type="file" id="file" accept="image/*" hidden>
+        </form>
+        <div class="ideas" id="ideas"></div>
+      </div>
+    </section>
+
+    <section class="view home" id="view-compare" hidden>
+      <div class="scroll"><div class="columns" id="columns"></div></div>
+      <div class="hello"><h1>Один вопрос, несколько ответов</h1></div>
+      <div class="dock">
+        <form class="composer" id="cmpForm">
+          <textarea id="cmpInput" rows="1" placeholder="Спросите сразу несколько моделей" aria-label="Вопрос для сравнения"></textarea>
+          <div class="tools">
+            <div class="chosen" id="chosen"></div>
+            <span class="gap"></span>
+            <button class="send" id="cmpSend" type="submit"></button>
+          </div>
+        </form>
+      </div>
+    </section>
+
+    <section class="view" id="view-images" hidden>
+      <div class="scroll"><div class="page wide" id="gallery"></div></div>
+    </section>
+    <section class="view" id="view-models" hidden>
+      <div class="scroll" id="modelScroll"><div class="page" id="models"></div></div>
+    </section>
+    <section class="view" id="view-agents" hidden></section>
+    <section class="view" id="view-hub" hidden>
+      <div class="scroll" id="hubScroll"><div class="page" id="hub"></div></div>
+    </section>
+  </main>
+
+  <dialog id="picker" class="menu" aria-label="Выбор модели">
+    <input id="pickSearch" type="search" placeholder="Поиск" aria-label="Поиск модели" autocomplete="off">
+    <div id="pickTabs"></div>
+    <div id="pickList" class="picklist"></div>
+  </dialog>
+  <dialog id="box" class="box"></dialog>
+  <div id="toast" role="status"></div>
+  <script src="/app.js" type="module"></script>
+</body>
+</html>

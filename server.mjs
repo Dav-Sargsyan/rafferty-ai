@@ -1,0 +1,679 @@
+// Локальный сервер: раздаёт страницу, хранит ключи и пересылает запросы провайдерам.
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { spawn } from 'node:child_process';
+import { PROVIDERS, AUTO, AUTO_VISION } from './providers.mjs';
+import { ensureOllama, installed, changePack, offlineState, pullModel, removeModel, transcribe } from './offline.mjs';
+import { createImages } from './images.mjs';
+import { familyKey, loadScores, describe } from './ranking.mjs';
+import { createAgents } from './agent.mjs';
+
+const ROOT = path.dirname(fileURLToPath(import.meta.url));
+const DATA = process.env.DATA_DIR || path.join(ROOT, 'data');
+const PORT = Number(process.env.PORT) || 4141;
+// Сколько «Авто» ждёт первое слово, прежде чем параллельно спросить следующего
+const AUTO_WAIT = Number(process.env.AUTO_WAIT_MS) || 5000;
+const byId = new Map(PROVIDERS.map((p) => [p.id, p]));
+
+// ---------- хранение ----------
+fs.mkdirSync(DATA, { recursive: true });
+const readJson = (name, fallback) => {
+  const file = path.join(DATA, name);
+  if (!fs.existsSync(file)) return fallback;
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch {
+    // Повреждённый файл не затираем, а откладываем в сторону
+    fs.renameSync(file, `${file}.broken-${Date.now()}`);
+    return fallback;
+  }
+};
+const writeJson = (name, value) => {
+  const file = path.join(DATA, name);
+  fs.writeFileSync(file + '.tmp', JSON.stringify(value, null, 2), { mode: 0o600 });
+  fs.renameSync(file + '.tmp', file);
+};
+// В приложении ключи шифруются средствами Windows, в браузерной версии лежат обычным текстом
+const seal = globalThis.raffertySecrets || { on: (s) => s, off: (s) => s };
+const keys = readJson('keys.json', {});
+for (const k of Object.values(keys)) if (k.sealed) { try { k.key = seal.off(k.sealed); } catch { k.key = ''; } delete k.sealed; }
+const saveKeys = () => writeJson('keys.json', globalThis.raffertySecrets
+  ? Object.fromEntries(Object.entries(keys).map(([id, { key, ...rest }]) => [id, key ? { ...rest, sealed: seal.on(key) } : rest])) : keys);
+if (globalThis.raffertySecrets && Object.keys(keys).length) saveKeys();
+const speeds = readJson('speeds.json', {}); // среднее время до первого слова, мс
+let usage = readJson('usage.json', {});
+
+function currentUsage() {
+  const day = new Date().toISOString().slice(0, 10);
+  const month = day.slice(0, 7);
+  if (usage.day !== day) usage = { ...usage, day, d: {} };
+  if (usage.month !== month) usage = { ...usage, month, m: {} };
+  return usage;
+}
+function countRequest(pid, model) {
+  const u = currentUsage();
+  (u.d[pid] ??= {})[model] = (u.d[pid][model] || 0) + 1;
+  u.m[pid] = (u.m[pid] || 0) + 1;
+  writeJson('usage.json', u);
+}
+
+// ---------- провайдеры ----------
+const isReady = (p) => {
+  const k = keys[p.id];
+  if (p.needsBase) return Boolean(k?.base);
+  if (p.needsAccount) return Boolean(k?.key && k?.account);
+  return Boolean(p.keyless || k?.key);
+};
+const fill = (p, url) => url.replace('{account}', keys[p.id]?.account || '');
+const baseOf = (p) => (p.needsBase ? keys[p.id].base : fill(p, p.base || ''));
+const chatUrl = (p) => p.chatUrl || `${baseOf(p)}/chat/completions`;
+const modelsUrl = (p) => (p.modelsUrl ? fill(p, p.modelsUrl) : `${baseOf(p)}/models`);
+const authHeaders = (p) => {
+  const key = keys[p.id]?.key;
+  return key ? { authorization: `Bearer ${key}`, ...(p.headers?.(key) || {}) } : {};
+};
+
+const modelCache = new Map(); // id -> {at, list, error, promise}
+async function getModels(p) {
+  if (!isReady(p)) return { list: [] };
+  if (p.models) return { list: p.models };
+  const hit = modelCache.get(p.id);
+  if (hit?.promise) return hit.promise;
+  if (hit && Date.now() - hit.at < (p.kind === 'local' ? 5000 : hit.error ? 60_000 : 3_600_000)) return hit;
+  const promise = (async () => {
+    let entry;
+    try {
+      const res = await fetch(modelsUrl(p), { headers: authHeaders(p), signal: AbortSignal.timeout(p.kind === 'local' ? 1500 : 12_000) });
+      if (!res.ok) throw new UpstreamError(res.status, await res.text());
+      const json = await res.json();
+      const raw = Array.isArray(json) ? json : json.data || json.result || json.models || [];
+      const list = raw.map((m) => (p.mapModel ? p.mapModel(m) : m)).filter((m) => m.id && (!p.filter || p.filter(m))).map((m) => m.id);
+      entry = { at: Date.now(), list: [...new Set(list)].sort() };
+    } catch (e) {
+      // При сбое оставляем прошлый список, чтобы модели не пропадали
+      entry = { at: Date.now(), list: hit?.list || [], error: explain(e), status: e.status };
+    }
+    if (modelCache.get(p.id)?.promise === promise) modelCache.set(p.id, entry);
+    return entry;
+  })();
+  modelCache.set(p.id, { ...hit, promise });
+  return promise;
+}
+
+// ---------- ошибки и паузы ----------
+class UpstreamError extends Error {
+  constructor(status, body = '', retryAfter = 0) {
+    let detail = String(body);
+    try {
+      const j = JSON.parse(detail);
+      const e = Array.isArray(j) ? j[0]?.error : j.error;
+      detail = e?.message || (typeof e === 'string' ? e : '') || j.message || j.detail || j.errors?.[0]?.message || detail;
+      retryAfter ||= Number(e?.retry_after) || 0;
+    } catch { /* не JSON */ }
+    super(String(detail).slice(0, 400));
+    this.status = status;
+    this.retryAfter = retryAfter;
+  }
+}
+function explain(e) {
+  if (e.name === 'TimeoutError' || e.name === 'AbortError') return 'Сервис не ответил вовремя';
+  if (!e.status) return 'Нет соединения с сервисом';
+  const text = {
+    400: 'Сервис не принял запрос', 401: 'Ключ не подошёл', 402: 'На счёте нет средств', 403: 'Доступ запрещён',
+    404: 'Модель не найдена', 429: 'Лимит исчерпан',
+  }[e.status] || (e.status >= 500 ? 'Сбой на стороне сервиса' : `Ошибка ${e.status}`);
+  return e.message ? `${text}: ${e.message}` : text;
+}
+
+const badKeys = new Set(Object.keys(keys).filter((id) => keys[id].bad)); // ключ отклонён сервисом: не используем, пока его не заменят
+const pauses = new Map(); // 'provider' или 'provider/model' -> {until, reason}
+const pauseOf = (pid, model) => {
+  if (badKeys.has(pid)) return { until: Infinity, reason: 'Ключ не подошёл' };
+  for (const k of [pid, `${pid}/${model}`]) {
+    const c = pauses.get(k);
+    if (c && c.until > Date.now()) return c;
+    pauses.delete(k);
+  }
+  return null;
+};
+const silent = new Map(); // сколько раз подряд модель промолчала
+function tooSlow(pid, model) {
+  const id = `${pid}/${model}`;
+  const n = Math.min((silent.get(id) || 0) + 1, 4);
+  silent.set(id, n);
+  pauses.set(id, { until: Date.now() + [5, 20, 60, 240][n - 1] * 60_000, reason: 'Долго молчит' });
+}
+const learn = (id, ms) => { speeds[id] = Math.round(speeds[id] ? speeds[id] * 0.6 + ms * 0.4 : ms); writeJson('speeds.json', speeds); };
+function noteSpeed(pid, model, ms) {
+  const id = `${pid}/${model}`;
+  silent.delete(id);
+  learn(id, ms);
+}
+function pauseAfter(p, model, e) {
+  const one = `${p.id}/${model}`;
+  if (e.status === 401 && keys[p.id]?.key && !badKeys.has(p.id)) {
+    badKeys.add(p.id);
+    keys[p.id].bad = true;
+    saveKeys();
+  }
+  const rule = {
+    401: [p.id, 600], 402: [one, 3600], 403: [one, 86_400], 404: [one, 3600],
+    429: [p.scope === 'model' ? one : p.id, Math.min(Math.max(e.retryAfter || 60, 5), 86_400)],
+  }[e.status] || (e.status === 400 ? null : [one, 60]);
+  if (rule) pauses.set(rule[0], { until: Date.now() + rule[1] * 1000, reason: explain(e) });
+}
+
+const liveQuota = new Map(); // OpenRouter сам сообщает точный остаток
+async function refreshOpenRouter() {
+  const p = byId.get('openrouter');
+  if (!keys.openrouter?.key) return;
+  const hit = liveQuota.get('openrouter');
+  if (hit && Date.now() - hit.at < 30_000) return;
+  try {
+    const res = await fetch(p.verifyUrl, { headers: authHeaders(p), signal: AbortSignal.timeout(6000) });
+    const f = res.ok && (await res.json()).data?.free_model_daily_requests;
+    if (f?.limit) liveQuota.set('openrouter', { at: Date.now(), used: f.used, limit: f.limit });
+  } catch { /* останется собственный счётчик */ }
+}
+function quotaOf(p, modelCount) {
+  const u = currentUsage();
+  const today = Object.values(u.d[p.id] || {}).reduce((a, b) => a + b, 0);
+  const live = liveQuota.get(p.id);
+  if (live && new Date(live.at).toISOString().slice(0, 10) === u.day) return { used: live.used, limit: live.limit, per: 'day', today };
+  if (!p.quota) return { today };
+  const used = p.quota.per === 'month' ? u.m[p.id] || 0 : today;
+  return { used, limit: p.quota.n * (p.quota.scope === 'model' ? Math.max(modelCount, 1) : 1), per: p.quota.per, today };
+}
+function isSpent(p, model) {
+  if (!p.quota) return false;
+  if (p.quota.scope === 'model') return (currentUsage().d[p.id]?.[model] || 0) >= p.quota.n;
+  const q = quotaOf(p, 1);
+  return q.used >= q.limit;
+}
+
+// ---------- отправка запроса ----------
+const hasOutput = (d) => Boolean(d && (d.content || d.reasoning || d.reasoning_content || d.tool_calls?.length));
+
+// Gemini требует подпись у вызовов инструментов, остальным она мешает.
+// Когда задачу посреди работы подхватывает другая модель, подписи подставляем или убираем.
+const fitMessages = (p, messages) => (messages.some((m) => m.tool_calls) ? messages.map((m) => (m.tool_calls ? {
+  ...m, tool_calls: m.tool_calls.map(({ extra_content: x, ...c }) => (p.id === 'google' ? { ...c, extra_content: x || { google: { thought_signature: 'skip_thought_signature_validator' } } } : c)),
+} : m)) : messages);
+
+// Возвращает ответ, только когда сервис реально начал отвечать.
+// Пока текста нет, запрос можно без потерь передать следующему.
+async function callUpstream(p, model, body, firstTokenMs, clientSignal) {
+  const ctrl = new AbortController();
+  const stop = () => ctrl.abort();
+  clientSignal.addEventListener('abort', stop, { once: true });
+  const timer = setTimeout(stop, firstTokenMs);
+  try {
+    const res = await fetch(chatUrl(p), {
+      method: 'POST', signal: ctrl.signal,
+      headers: { 'content-type': 'application/json', ...authHeaders(p) },
+      // Локальные модели на домашнем железе рассуждают слишком долго, просим отвечать сразу
+      body: JSON.stringify({ ...(p.id === 'ollama' && { reasoning_effort: 'none' }), ...body, model, messages: fitMessages(p, body.messages) }),
+    });
+    if (!res.ok) throw new UpstreamError(res.status, await res.text(), Number(res.headers.get('retry-after')) || 0);
+
+    if (!body.stream || !/event-stream/.test(res.headers.get('content-type') || '')) {
+      const text = await res.text();
+      let json;
+      try { json = JSON.parse(text); } catch { throw new UpstreamError(502, 'Непонятный ответ'); }
+      if (json.error) throw new UpstreamError(Number(json.error.code) || 502, text);
+      const msg = json.choices?.[0]?.message;
+      if (!hasOutput(msg)) throw new UpstreamError(502, 'Пустой ответ');
+      if (!body.stream) return { json: text };
+      const chunk = { ...json, object: 'chat.completion.chunk', choices: [{ index: 0, delta: msg, finish_reason: 'stop' }] };
+      return { head: [Buffer.from(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`)] };
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    const head = [];
+    let pending = '';
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) throw new UpstreamError(502, 'Пустой ответ');
+      head.push(Buffer.from(value));
+      pending += decoder.decode(value, { stream: true });
+      const lines = pending.split('\n');
+      pending = lines.pop();
+      for (const line of lines) {
+        if (!line.startsWith('data:')) continue;
+        let j;
+        try { j = JSON.parse(line.slice(5)); } catch { continue; }
+        if (j.error) { stop(); throw new UpstreamError(Number(j.error.code) || 502, JSON.stringify(j)); }
+        if (hasOutput(j.choices?.[0]?.delta)) return { head, reader };
+      }
+    }
+  } finally { clearTimeout(timer); }
+}
+
+async function autoCandidates(order) {
+  const lists = new Map();
+  await Promise.all([...new Set(order.map(([id]) => id))].map(async (id) => lists.set(id, (await getModels(byId.get(id))).list)));
+  const seen = new Set();
+  const out = [];
+  for (const [id, re] of order) {
+    const model = lists.get(id).find((m) => re.test(m) && !seen.has(`${id}/${m}`));
+    if (!model) continue;
+    seen.add(`${id}/${model}`);
+    out.push([byId.get(id), model]);
+  }
+  return out;
+}
+
+// Спрашивает по очереди. Отказ - сразу следующий, молчание - следующий параллельно.
+// Побеждает тот, кто первым начал отвечать.
+function race(queue, body, firstTokenMs, gone, wait = AUTO_WAIT) {
+  return new Promise((resolve) => {
+    const live = new Map();
+    const started = [];
+    const skipped = [];
+    let i = 0;
+    let done = false;
+    let last;
+    let timer;
+    const next = () => {
+      clearTimeout(timer);
+      if (done || live.size >= 3) return;
+      while (i < queue.length && queue.length > 1 && pauseOf(queue[i][0].id, queue[i][1])) i++;
+      if (i >= queue.length) {
+        if (!live.size) { done = true; resolve({ skipped, last }); }
+        return;
+      }
+      const [p, model] = queue[i++];
+      const ctrl = new AbortController();
+      started.push(ctrl);
+      live.set(ctrl, [p, model]);
+      const began = Date.now();
+      callUpstream(p, model, body, p.kind === 'local' ? 240_000 : firstTokenMs, ctrl.signal).then((out) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        live.delete(ctrl);
+        if (body.stream) noteSpeed(p.id, model, Date.now() - began);
+        for (const [c, [lp, lm]] of live) {
+          c.abort();
+          countRequest(lp.id, lm);
+          skipped.push(lp.id);
+          // Обогнали: пять минут не ждём эту модель, чтобы не терять время на каждом вопросе
+          tooSlow(lp.id, lm);
+          learn(`${body.stream ? '' : 'step:'}${lp.id}/${lm}`, 30_000);
+        }
+        resolve({ out, p, model, skipped, took: Date.now() - began });
+      }, (e) => {
+        live.delete(ctrl);
+        if (done) return;
+        pauseAfter(p, model, e);
+        if (e.name === 'AbortError') learn(`${body.stream ? '' : 'step:'}${p.id}/${model}`, 30_000);
+        skipped.push(p.id);
+        last = [p, e];
+        next();
+      });
+      timer = setTimeout(next, wait);
+    };
+    gone.addEventListener('abort', () => {
+      done = true;
+      clearTimeout(timer);
+      for (const c of started) c.abort();
+      resolve({ skipped });
+    }, { once: true });
+    next();
+  });
+}
+
+// ---------- модели по задачам ----------
+const scoreCache = { get: () => readJson('scores.json', null), set: (v) => writeJson('scores.json', v) };
+const WEAK_SOURCES = ['ovh', 'llm7'];
+async function families() {
+  const scoreMap = await loadScores(scoreCache);
+  const map = new Map();
+  await Promise.all(PROVIDERS.filter((p) => p.kind !== 'own' && !badKeys.has(p.id)).map(async (p) => {
+    for (const model of (await getModels(p)).list) {
+      const key = familyKey(model);
+      if (/^(free|openai|toolcall|gemini-flash|gemini-flash-lite|glm|flint|gemini-omni.*)$/.test(key)) continue; // это не модели, а переадресации
+      const f = map.get(key) || map.set(key, { key, ...describe(key, scoreMap), local: true, sources: [] }).get(key);
+      const id = `${p.id}/${model}`;
+      f.local &&= p.kind === 'local';
+      f.sources.push({ id, provider: p.id, ms: speeds[id] || 0, paused: Boolean(pauseOf(p.id, model)) || isSpent(p, model) });
+    }
+  }));
+  for (const f of map.values()) {
+    f.sources.sort((a, b) => a.paused - b.paused || WEAK_SOURCES.includes(a.provider) - WEAK_SOURCES.includes(b.provider) || (a.ms || 1500) - (b.ms || 1500));
+    const known = f.sources.filter((s) => s.ms && !s.paused);
+    const steps = f.sources.map((s) => speeds[`step:${s.id}`]).filter(Boolean);
+    f.stepMs = steps.length ? Math.min(...steps) : 0;
+    f.ms = known.length ? Math.min(...known.map((s) => s.ms)) : 0;
+    f.busy = f.sources.every((s) => s.paused);
+  }
+  return [...map.values()].sort((a, b) => b.mind - a.mind || a.key.localeCompare(b.key));
+}
+const TASKS = {
+  best: (f) => (f.mind ? Math.max(0.1, f.mind - Math.min(f.ms, 30_000) / 1500) : 0), // очень медленные уступают место
+  code: (f) => (f.code ? Math.max(0.1, f.code - 1000 + f.mind - Math.min(f.ms, 30_000) / 200) : 0),
+  fast: (f) => (f.ms && f.ms < 1500 && f.mind ? 3000 - f.ms + f.mind * 40 : 0),
+  photo: (f) => (f.sees && f.mind ? Math.max(0.1, f.mind - Math.min(f.ms, 30_000) / 1500) : 0),
+  // Агент делает десятки шагов, поэтому секунда на шаг для него важнее лишнего балла
+  agent: (f) => (f.tools !== false && f.code ? Math.max(1, f.code - 1000 + f.mind * 6 - Math.min(f.stepMs || f.ms || 4000, 20_000) / 30) : 0),
+  screen: (f) => (f.sees && f.tools !== false && f.mind ? Math.max(1, f.mind * 10 - Math.min(f.stepMs || f.ms || 4000, 20_000) / 30) : 0),
+};
+const toQueue = (sources) => sources.map((s) => [byId.get(s.provider), s.id.slice(s.provider.length + 1)]);
+// Сначала сильнейшие для этой задачи, затем проверенный запасной список
+async function queueFor(task, count = 6) {
+  const list = (await families()).filter((f) => !f.local && TASKS[task](f) > 0).sort((a, b) => TASKS[task](b) - TASKS[task](a)).slice(0, count);
+  const main = toQueue(list.flatMap((f) => f.sources.filter((s) => !WEAK_SOURCES.includes(s.provider)).slice(0, 2)));
+  const spare = await autoCandidates(['photo', 'screen'].includes(task) ? AUTO_VISION : AUTO);
+  const seen = new Set();
+  return [...main, ...spare].filter(([p, m]) => { const id = `${p.id}/${m}`; return !seen.has(id) && seen.add(id) && !pauseOf(p.id, m) && !isSpent(p, m); });
+}
+
+async function chat(req, res) {
+  const body = await readBody(req);
+  if (!Array.isArray(body.messages) || !body.messages.length) return sendError(res, 400, 'Нет сообщений');
+  const wanted = String(body.model || 'auto');
+  const isFamily = wanted.startsWith('family/');
+  const isAuto = isFamily || wanted === 'auto' || wanted.startsWith('auto/');
+  let queue;
+  if (isFamily) {
+    const f = (await families()).find((x) => x.key === wanted.slice(7));
+    if (!f) return sendError(res, 400, 'Эта модель больше не доступна. Выберите другую');
+    queue = toQueue(f.sources);
+    const free = queue.filter(([p, m]) => !pauseOf(p.id, m) && !isSpent(p, m));
+    if (free.length) queue = free;
+    else queue = queue.slice(0, 1);
+  } else if (isAuto) {
+    const hasImage = body.messages.some((m) => Array.isArray(m.content) && m.content.some((c) => c.type === 'image_url'));
+    const task = hasImage ? 'photo' : wanted.slice(5) || 'best';
+    if (!TASKS[task]) return sendError(res, 400, `Неизвестная задача: ${task}`);
+    queue = await queueFor(task);
+    if (!queue.length) return sendError(res, 429, 'Все бесплатные источники сейчас на паузе. Подождите минуту или добавьте ещё один ключ.');
+  } else {
+    const cut = wanted.indexOf('/');
+    const p = byId.get(wanted.slice(0, cut));
+    const model = wanted.slice(cut + 1);
+    if (cut < 1 || !p) return sendError(res, 400, `Неизвестная модель: ${wanted}`);
+    if (!isReady(p)) return sendError(res, 401, `Для ${p.name} не добавлен ключ`);
+    // Не даём бесплатному источнику уйти на платную модель
+    if (p.kind === 'free' && !(await getModels(p)).list.includes(model)) return sendError(res, 400, `Модели ${model} нет среди бесплатных у ${p.name}`);
+    queue = [[p, model]];
+  }
+
+  const gone = new AbortController();
+  res.on('close', () => gone.abort());
+  const { out, p: winner, model, skipped, last } = await race(queue, body, isAuto ? 45_000 : 120_000, gone.signal);
+  if (gone.signal.aborted) return;
+  if (out) {
+    countRequest(winner.id, model);
+    pauses.delete(`${winner.id}/${model}`);
+    if (winner.id === 'openrouter') { const l = liveQuota.get('openrouter'); if (l) l.at = 0; }
+    const headers = { 'x-routed-via': encodeURIComponent(`${winner.id}/${model}`), 'x-skipped': skipped.join(','), 'cache-control': 'no-store' };
+    if (out.json) { res.writeHead(200, { ...headers, 'content-type': 'application/json; charset=utf-8' }); return res.end(out.json); }
+    res.writeHead(200, { ...headers, 'content-type': 'text/event-stream; charset=utf-8' });
+    for (const b of out.head) res.write(b);
+    try {
+      while (out.reader) {
+        const { done, value } = await out.reader.read();
+        if (done) break;
+        res.write(value);
+      }
+    } catch {
+      if (!gone.signal.aborted) res.write(`data: ${JSON.stringify({ error: { message: 'Связь оборвалась, ответ неполный' } })}\n\n`);
+    }
+    return res.end();
+  }
+  const [p, e] = last;
+  sendError(res, e.status >= 400 && e.status < 500 ? e.status : 502, isAuto
+    ? `Ни один бесплатный источник не ответил (попыток: ${skipped.length}). Последний: ${p.name}. ${explain(e)}`
+    : `${p.name}. ${explain(e)}`);
+}
+
+// ---------- картинки ----------
+// Онлайн-рисовалки плохо понимают русский, поэтому описание сначала переводим
+async function translate(text) {
+  if (!/[а-яё]/i.test(text)) return text;
+  const queue = (await autoCandidates(AUTO)).filter(([p, m]) => !pauseOf(p.id, m) && !isSpent(p, m));
+  if (!queue.length) return text;
+  const messages = [{ role: 'user', content: `Translate this image description into English. Reply with the translation only.\n\n${text}` }];
+  const { out, p, model } = await race(queue, { messages, stream: false }, 30_000, new AbortController().signal);
+  if (!out) return text;
+  countRequest(p.id, model);
+  return String(JSON.parse(out.json).choices[0].message.content || text).trim();
+}
+const images = createImages({ dataDir: DATA, getKey: (id) => keys[id], translate, readJson, writeJson });
+
+// ---------- голос ----------
+// Groq распознаёт речь за секунду. Без ключа или интернета работает Whisper на компьютере
+async function hear(wav) {
+  if (keys.groq?.key && !badKeys.has('groq')) {
+    try {
+      const form = new FormData();
+      form.set('file', new Blob([wav], { type: 'audio/wav' }), 'voice.wav');
+      form.set('model', 'whisper-large-v3-turbo');
+      const r = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', { method: 'POST', headers: authHeaders(byId.get('groq')), body: form, signal: AbortSignal.timeout(20_000) });
+      if (r.ok) return (await r.json()).text.trim();
+    } catch { /* пробуем на компьютере */ }
+  }
+  return transcribe(wav);
+}
+
+// ---------- API страницы ----------
+async function state() {
+  await refreshOpenRouter();
+  return Promise.all(PROVIDERS.map(async (p) => {
+    const ready = isReady(p);
+    const m = await getModels(p);
+    const pause = badKeys.has(p.id) ? null : pauseOf(p.id, '');
+    return {
+      id: p.id, name: p.name, kind: p.kind, keyless: Boolean(p.keyless), noKey: Boolean(p.noKey),
+      needsAccount: Boolean(p.needsAccount), needsBase: Boolean(p.needsBase),
+      ready: ready && !(p.kind === 'local' && m.error), keyUrl: p.keyUrl, limit: p.limit, trains: Boolean(p.trains),
+      keyHint: keys[p.id]?.key ? keys[p.id].key.slice(-4) : '', base: p.needsBase ? keys[p.id]?.base || '' : undefined,
+      models: m.list, error: badKeys.has(p.id) ? 'Ключ не подошёл. Замените его.' : ready && p.kind !== 'local' ? m.error || '' : '',
+      quota: quotaOf(p, m.list.length), pause: pause ? { until: pause.until, reason: pause.reason } : null,
+    };
+  }));
+}
+
+const agents = createAgents({
+  dataDir: DATA, readJson, writeJson,
+  // Агенту нужна модель, которая умеет вызывать инструменты. Удачную держим до конца задачи
+  async think({ messages, tools, screen, prefer, signal }) {
+    let queue = await queueFor(screen ? 'screen' : 'agent', 8);
+    const id = ([p, m]) => `${p.id}/${m}`;
+    if (prefer && !pauseOf(...prefer.split(/\/(.*)/s))) queue = [...queue.filter((q) => id(q) === prefer), ...queue.filter((q) => id(q) !== prefer)];
+    if (!queue.length) throw new Error('Все бесплатные модели сейчас на паузе. Подождите минуту или подключите ещё одну');
+    const { out, p, model, last, took } = await race(queue, { messages, tools, tool_choice: 'auto', stream: false }, 90_000, signal, 7000);
+    if (signal.aborted) throw new Error('Остановлено');
+    if (out) { learn(`step:${p.id}/${model}`, took); }
+    if (!out) throw new Error(last ? `Ни одна модель не ответила. ${last[0].name}. ${explain(last[1])}` : 'Ни одна модель не ответила');
+    countRequest(p.id, model);
+    return { message: JSON.parse(out.json).choices[0].message, via: `${p.id}/${model}` };
+  },
+});
+export { agents };
+
+async function saveKey(req, res, id) {
+  const p = byId.get(id);
+  if (!p || p.noKey) return sendError(res, 404, 'Такого источника нет');
+  const forget = () => {
+    badKeys.delete(id);
+    modelCache.delete(id);
+    liveQuota.delete(id);
+    for (const k of pauses.keys()) if (k === id || k.startsWith(id + '/')) pauses.delete(k);
+  };
+  if (req.method === 'DELETE') {
+    delete keys[id];
+    saveKeys();
+    forget();
+    return send(res, 200, { ok: true });
+  }
+  const b = await readBody(req);
+  const key = String(b.key || '').trim();
+  const next = {};
+  if (key || !p.needsBase) {
+    if (!/^[\x21-\x7e]{6,600}$/.test(key)) return sendError(res, 400, 'Это не похоже на ключ: проверьте, что скопировали его целиком и без пробелов');
+    next.key = key;
+  }
+  if (p.needsAccount) {
+    next.account = String(b.account || '').trim();
+    if (!/^[a-f0-9]{32}$/i.test(next.account)) return sendError(res, 400, 'Account ID состоит из 32 символов: цифр и букв a–f');
+  }
+  if (p.needsBase) {
+    try {
+      const u = new URL(String(b.base || '').trim());
+      if (!/^https?:$/.test(u.protocol)) throw 0;
+      next.base = u.href.replace(/\/+$/, '');
+    } catch { return sendError(res, 400, 'Укажите адрес целиком, например http://127.0.0.1:8080/v1'); }
+  }
+
+  const before = keys[id];
+  keys[id] = next;
+  forget();
+  // Проверяем ключ до сохранения. Неверный не сохраняем, прежний возвращаем.
+  let bad = '';
+  let checked = false;
+  try {
+    if (p.verifyUrl) {
+      const r = await fetch(p.verifyUrl, { headers: authHeaders(p), signal: AbortSignal.timeout(12_000) });
+      if (r.status === 401 || r.status === 403) bad = 'Ключ не подошёл. Скопируйте его ещё раз целиком.';
+      checked = r.ok;
+    } else if (p.verifyModel) {
+      const r = await fetch(chatUrl(p), { method: 'POST', signal: AbortSignal.timeout(15_000), headers: { 'content-type': 'application/json', ...authHeaders(p) }, body: JSON.stringify({ model: p.verifyModel, max_tokens: 1, messages: [{ role: 'user', content: 'hi' }] }) });
+      if (r.status === 401 || r.status === 403) bad = 'Ключ не подошёл. Скопируйте его ещё раз целиком.';
+      checked = r.ok;
+    } else {
+      const m = await getModels(p);
+      if (m.status === 401 || m.status === 403 || (m.status === 400 && id === 'google')) bad = 'Ключ не подошёл. Скопируйте его ещё раз целиком.';
+      checked = !m.error && !p.publicModels && !p.models && !p.keyless;
+    }
+  } catch { /* нет связи: сохраним, проверится при первом запросе */ }
+  if (bad) {
+    if (before) keys[id] = before; else delete keys[id];
+    forget();
+    if (before?.bad) badKeys.add(id);
+    return sendError(res, 400, bad);
+  }
+  saveKeys();
+  send(res, 200, { ok: true, checked });
+}
+
+// ---------- HTTP ----------
+const send = (res, code, obj) => {
+  if (res.headersSent) return res.end();
+  res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+  res.end(JSON.stringify(obj));
+};
+const sendError = (res, code, message) => send(res, code, { error: { message, code } });
+
+async function readRaw(req) {
+  const parts = [];
+  let size = 0;
+  for await (const c of req) {
+    size += c.length;
+    if (size > 20_000_000) throw Object.assign(new Error('Слишком большой запрос'), { http: 413 });
+    parts.push(c);
+  }
+  return Buffer.concat(parts);
+}
+async function readBody(req) {
+  const raw = await readRaw(req);
+  try {
+    const j = JSON.parse(raw.toString('utf8'));
+    if (j && typeof j === 'object') return j;
+  } catch { /* ниже */ }
+  throw Object.assign(new Error('Ожидался JSON'), { http: 400 });
+}
+
+const FILES = {
+  '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'],
+  '/md.js': ['md.js', 'text/javascript'], '/agents.js': ['agents.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'], '/motion.css': ['motion.css', 'text/css'], '/icon.svg': ['icon.svg', 'image/svg+xml'],
+};
+
+// Страницы из интернета не должны тратить ваши лимиты и менять ключи,
+// поэтому принимаем запросы только с этого же адреса.
+function isForeign(req) {
+  const okHosts = [`localhost:${server.address().port}`, `127.0.0.1:${server.address().port}`];
+  if (!okHosts.includes(req.headers.host)) return true;
+  const { origin } = req.headers;
+  if (origin && !okHosts.some((h) => origin === `http://${h}`)) return true;
+  return req.headers['sec-fetch-site'] === 'cross-site' && req.headers['sec-fetch-mode'] !== 'navigate';
+}
+
+export const server = http.createServer(async (req, res) => {
+  try {
+    if (isForeign(req)) return sendError(res, 403, 'Запрос с чужого адреса отклонён');
+    const { pathname } = new URL(req.url, 'http://localhost');
+    if (req.method === 'GET' && FILES[pathname]) {
+      const [file, type] = FILES[pathname];
+      res.writeHead(200, {
+        'content-type': `${type}; charset=utf-8`, 'cache-control': 'no-cache', 'x-content-type-options': 'nosniff',
+        'content-security-policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+      });
+      return res.end(fs.readFileSync(path.join(ROOT, 'public', file)));
+    }
+    if (req.method === 'GET' && pathname === '/api/state') return send(res, 200, await state());
+    if (pathname === '/api/offline' && req.method === 'GET') return send(res, 200, await offlineState());
+    if (pathname === '/api/offline' && (req.method === 'POST' || req.method === 'DELETE')) {
+      const model = String((await readBody(req)).model || '').trim();
+      await (req.method === 'POST' ? pullModel(model) : removeModel(model));
+      modelCache.delete('ollama');
+      return send(res, 200, { ok: true });
+    }
+    if (pathname === '/api/packs' && req.method === 'POST') {
+      const b = await readBody(req);
+      await changePack(String(b.id), b.action);
+      return send(res, 200, { ok: true });
+    }
+    if (pathname === '/api/families' && req.method === 'GET') return send(res, 200, await families());
+    if (pathname.startsWith('/api/agent') && await agents.handle(req, res, pathname, { send, sendError, readBody })) return;
+    if (pathname === '/api/voice' && req.method === 'POST') return send(res, 200, { text: await hear(await readRaw(req)) });
+    if (pathname === '/api/images') {
+      if (req.method === 'GET') return send(res, 200, { engines: images.engines(), items: images.list() });
+      if (req.method === 'POST') return send(res, 202, images.create(await readBody(req)));
+    }
+    const im = pathname.match(/^\/api\/images\/([0-9a-f-]{36})$/);
+    if (im && req.method === 'GET') { const j = images.get(im[1]); return j ? send(res, 200, j) : sendError(res, 404, 'Рисунок не найден'); }
+    if (im && req.method === 'POST') { images.cancel(im[1]); return send(res, 200, { ok: true }); }
+    if (im && req.method === 'DELETE') return images.remove(im[1]) ? send(res, 200, { ok: true }) : sendError(res, 404, 'Рисунок не найден');
+    const file = req.method === 'GET' && pathname.startsWith('/images/') && images.file(pathname.slice(8));
+    if (file) {
+      res.writeHead(200, { 'content-type': `image/${path.extname(file).slice(1).replace('jpg', 'jpeg')}`, 'cache-control': 'private, max-age=31536000, immutable', 'x-content-type-options': 'nosniff' });
+      return res.end(fs.readFileSync(file));
+    }
+    const m = pathname.match(/^\/api\/keys\/([a-z0-9]+)$/);
+    if (m && (req.method === 'PUT' || req.method === 'DELETE')) return await saveKey(req, res, m[1]);
+    if (req.method === 'POST' && pathname === '/v1/chat/completions') return await chat(req, res);
+    if (req.method === 'GET' && pathname === '/v1/models') {
+      const all = await Promise.all(PROVIDERS.map(async (p) => (await getModels(p)).list.map((id) => ({ id: `${p.id}/${id}`, object: 'model', owned_by: p.id }))));
+      return send(res, 200, { object: 'list', data: [{ id: 'auto', object: 'model', owned_by: 'local' }, ...all.flat()] });
+    }
+    sendError(res, 404, 'Нет такой страницы');
+  } catch (e) {
+    if (!e.http) console.error(e);
+    sendError(res, e.http || 500, e.message || 'Внутренняя ошибка, подробности в окне сервера');
+  }
+});
+
+export function warmUp() {
+  if (installed().ollama) ensureOllama().catch((e) => console.log(e.message));
+  state().catch(() => {});
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const url = `http://localhost:${PORT}`;
+  const open = () => process.argv.includes('--open') && spawn('cmd', ['/c', 'start', '', url], { stdio: 'ignore' });
+  // Закрываем движки вместе с программой
+  for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK']) process.on(s, () => process.exit(0));
+  server.on('error', (e) => {
+    if (e.code !== 'EADDRINUSE') throw e;
+    console.log(`Порт ${PORT} занят. Скорее всего, программа уже запущена: ${url}`);
+    open();
+  });
+  server.listen(PORT, '127.0.0.1', () => {
+    console.log(`Готово: ${url}\nЧтобы остановить, закройте это окно.`);
+    warmUp();
+    open();
+  });
+}
