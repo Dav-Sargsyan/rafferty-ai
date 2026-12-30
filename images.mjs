@@ -19,6 +19,7 @@ export function createImages({ dataDir, getKey, translate, readJson, writeJson }
 
   const engines = () => [
     { id: 'cloudflare', name: 'FLUX.1 Schnell', where: 'Cloudflare', ready: Boolean(getKey('cloudflare')?.key), note: 'Несколько секунд, только квадрат', edit: false },
+    { id: 'agnes', name: 'Agnes Image', where: 'Agnes AI', ready: Boolean(getKey('agnes')?.key), note: 'Бесплатно, любая форма, крупный размер', edit: false },
     { id: 'local', name: 'FLUX.2 Klein', where: 'Этот компьютер', ready: installed().images, note: 'Без лимитов и интернета, умеет менять фото', edit: true },
     { id: 'horde', name: 'AI Horde', where: 'Онлайн без ключа', ready: true, note: 'Компьютеры добровольцев, часто занято', edit: false },
   ];
@@ -38,6 +39,19 @@ export function createImages({ dataDir, getKey, translate, readJson, writeJson }
       const j = await r.json();
       if (!r.ok || !j.result?.image) throw new Error(j.errors?.[0]?.message || `Ошибка ${r.status}`);
       return Buffer.from(j.result.image, 'base64');
+    },
+    async agnes({ prompt, size }, report, signal) {
+      report('Рисуем', null);
+      const r = await fetch('https://apihub.agnes-ai.com/v1/images/generations', {
+        method: 'POST', signal: AbortSignal.any([signal, AbortSignal.timeout(120_000)]), headers: { authorization: `Bearer ${getKey('agnes').key}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ model: 'agnes-image-2.0-flash', prompt: await translate(prompt), size: SIZES.horde[size].join('x'), n: 1 }),
+      });
+      const j = await r.json();
+      const g = j.data?.[0];
+      if (!r.ok || !g) throw new Error(j.error?.message || `Ошибка ${r.status}`);
+      if (g.b64_json) return Buffer.from(g.b64_json, 'base64');
+      if (!/^https:\/\//.test(g.url || '')) throw new Error('Сервис не отдал картинку');
+      return Buffer.from(await (await fetch(g.url, { signal })).arrayBuffer());
     },
     async horde({ prompt, size }, report, signal) {
       report('Встаём в очередь', null);

@@ -5,10 +5,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { PROVIDERS, AUTO, AUTO_VISION } from './providers.mjs';
-import { ensureOllama, installed, changePack, offlineState, pullModel, removeModel, transcribe } from './offline.mjs';
+import { ensureOllama, installed, changePack, moveOffline, closeOffline, offlineState, pullModel, removeModel, transcribe } from './offline.mjs';
 import { createImages } from './images.mjs';
 import { familyKey, loadScores, describe } from './ranking.mjs';
 import { createChats } from './chats.mjs';
+import { readDoc } from './docs.mjs';
 import { createUsage, guess } from './usage.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
@@ -221,7 +222,7 @@ async function callUpstream(p, model, body, firstTokenMs, clientSignal) {
       method: 'POST', signal: ctrl.signal,
       headers: { 'content-type': 'application/json', ...authHeaders(p) },
       // Локальные модели на домашнем железе рассуждают слишком долго, просим отвечать сразу
-      body: JSON.stringify({ ...(body.stream && COUNTS.has(p.id) && { stream_options: { include_usage: true } }), ...(p.id === 'ollama' && { reasoning_effort: 'none' }), ...body, model, messages: fitMessages(p, body.messages) }),
+      body: JSON.stringify({ ...(body.stream && COUNTS.has(p.id) && { stream_options: { include_usage: true } }), ...(p.id === 'ollama' && { reasoning_effort: /gpt-oss/.test(model) ? 'low' : 'none' }), ...body, model, messages: fitMessages(p, body.messages) }),
     });
     if (!res.ok) throw new UpstreamError(res.status, await res.text(), Number(res.headers.get('retry-after')) || 0);
 
@@ -470,7 +471,7 @@ async function readAnswer(out, onText = () => {}, onThink = () => {}, onTool = (
 }
 
 // Один ход разговора. Если все заняты ненадолго, ждём и пробуем снова, а не сдаёмся
-async function think({ messages, retry, tools = [], model = 'auto', need = '', prefer = '', chat: chatId = '', kind = 'chat', signal, onText, onThink, onTool, onReset = () => {}, onWait = () => {} }) {
+async function think({ messages, retry, small, onNote = () => {}, tools = [], model = 'auto', need = '', prefer = '', chat: chatId = '', kind = 'chat', signal, onText, onThink, onTool, onReset = () => {}, onWait = () => {} }) {
   const id = ([p, m]) => `${p.id}/${m}`;
   let last;
   for (let attempt = 0; attempt < 5; attempt++) {
@@ -480,6 +481,12 @@ async function think({ messages, retry, tools = [], model = 'auto', need = '', p
     if (prefer) queue = [...queue.filter((q) => id(q) === prefer), ...queue.filter((q) => id(q) !== prefer)];
     if (queue.length) {
       const began = Date.now();
+      if (queue[0][0].kind === 'local') {
+        // У моделей на компьютере память короче, а первый запуск долгий: предупреждаем
+        if (small) { messages = small(); small = null; }
+        const loaded = await fetch('http://127.0.0.1:11434/api/ps', { signal: AbortSignal.timeout(1500) }).then((r) => r.json()).then((j) => j.models?.some((m) => m.name === queue[0][1])).catch(() => true);
+        if (!loaded) onNote('Загружаем модель в память. В первый раз это занимает до двух минут, дальше быстро');
+      }
       const { out, p, model: name, last: failed } = await race(queue, { messages, stream: true, ...(tools.length && { tools, tool_choice: 'auto' }) }, 60_000, signal, need === 'screen' ? 3500 : AUTO_WAIT);
       if (signal.aborted) throw new Error('Остановлено');
       if (out) {
@@ -602,7 +609,7 @@ async function state() {
 
 const chats = createChats({ dataDir: DATA, readJson, writeJson, think, images, ...(process.env.WORK_ROOT && { workRoot: process.env.WORK_ROOT }) });
 export { chats };
-const finish = () => { spend.flush(); };
+const finish = () => { spend.flush(); closeOffline(); };
 export { finish };
 
 async function saveKey(req, res, id) {
@@ -678,12 +685,12 @@ const send = (res, code, obj) => {
 };
 const sendError = (res, code, message) => send(res, code, { error: { message, code } });
 
-async function readRaw(req) {
+async function readRaw(req, limit = 20_000_000) {
   const parts = [];
   let size = 0;
   for await (const c of req) {
     size += c.length;
-    if (size > 20_000_000) throw Object.assign(new Error('Слишком большой запрос'), { http: 413 });
+    if (size > limit) throw Object.assign(new Error('Слишком большой запрос'), { http: 413 });
     parts.push(c);
   }
   return Buffer.concat(parts);
@@ -731,6 +738,11 @@ export const server = http.createServer(async (req, res) => {
       await (req.method === 'POST' ? pullModel(model) : removeModel(model));
       modelCache.delete('ollama');
       return send(res, 200, { ok: true });
+    }
+    if (pathname === '/api/offline/place' && req.method === 'POST') { await moveOffline((await readBody(req)).dir); modelCache.delete('ollama'); return send(res, 200, { ok: true }); }
+    if (pathname === '/api/doc' && req.method === 'POST') {
+      const name = decodeURIComponent(String(req.headers['x-name'] || ''));
+      try { return send(res, 200, { text: await readDoc(name, await readRaw(req, 40_000_000)) }); } catch (e) { return sendError(res, e.http || 400, e.message); }
     }
     if (pathname === '/api/packs' && req.method === 'POST') {
       const b = await readBody(req);

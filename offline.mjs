@@ -3,13 +3,32 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn, execFile } from 'node:child_process';
+import { spawn, spawnSync, execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createPacks } from './packs.mjs';
 
-const DIR = process.env.OFFLINE_DIR || path.join(path.dirname(fileURLToPath(import.meta.url)), 'offline');
+const HOME = process.env.OFFLINE_DIR || path.join(path.dirname(fileURLToPath(import.meta.url)), 'offline');
+// Модели тяжёлые, поэтому папку для них можно выбрать, например на другом диске
+const CHOICE = path.join(process.env.DATA_DIR || path.join(path.dirname(fileURLToPath(import.meta.url)), 'data'), 'offline-place.json');
+let DIR = HOME;
+try { const d = JSON.parse(fs.readFileSync(CHOICE, 'utf8')).dir; if (d && fs.existsSync(d)) DIR = d; } catch { /* обычная папка */ }
 const at = (...p) => path.join(DIR, ...p);
-export const packs = createPacks(DIR);
+export let packs = createPacks(DIR);
+export const closeOffline = () => { for (const name of [...children.keys()]) stop(name); };
+export async function moveOffline(dir) {
+  const bad = (m) => { throw Object.assign(new Error(m), { http: 400 }); };
+  if (packs.active() || pulls.size) bad('Сначала дождитесь загрузки или поставьте её на паузу');
+  let next = path.resolve(String(dir || ''));
+  if (!dir || !fs.existsSync(next)) bad('Выберите существующую папку');
+  // Если это уже папка с моделями, берём её как есть, иначе заводим внутри отдельную
+  if (!['ollama', 'sd', 'whisper', 'models'].some((x) => fs.existsSync(path.join(next, x)))) next = path.join(next, 'Rafferty AI models');
+  try { fs.mkdirSync(next, { recursive: true }); const probe = path.join(next, '.probe'); fs.writeFileSync(probe, ''); fs.rmSync(probe); } catch { bad('В эту папку нельзя записывать. Выберите другую'); }
+  for (const name of [...children.keys()]) { const c = children.get(name); const gone = new Promise((ok) => c.once('exit', ok)); stop(name); await Promise.race([gone, sleep(4000)]); }
+  DIR = next;
+  packs = createPacks(DIR);
+  fs.writeFileSync(CHOICE, JSON.stringify({ dir: next }));
+  if (installed().ollama) ensureOllama().catch(() => {});
+}
 const OLLAMA = 'http://127.0.0.1:11434';
 const SD = 'http://127.0.0.1:11436';
 const VOICE = 'http://127.0.0.1:11437';
@@ -25,8 +44,10 @@ function start(name, exe, args, env = {}) {
   child.on('exit', () => { if (children.get(name) === child) children.delete(name); });
   children.set(name, child);
 }
-const stop = (name) => { children.get(name)?.kill(); children.delete(name); };
-process.on('exit', () => { for (const c of children.values()) c.kill(); });
+// Движок запускает свои процессы, поэтому закрываем вместе с ними, иначе модель останется в памяти
+const killTree = (c) => { if (c?.pid && c.exitCode === null) spawnSync('taskkill', ['/PID', String(c.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }); };
+const stop = (name) => { killTree(children.get(name)); children.delete(name); };
+process.on('exit', () => { for (const c of children.values()) killTree(c); });
 
 async function waitFor(name, url, seconds) {
   for (let i = 0; i < seconds * 2; i++) {
@@ -53,7 +74,7 @@ export function ensureOllama() {
     if (!installed().ollama) throw new Error('Ollama не установлена');
     start('ollama', at('ollama', 'ollama.exe'), ['serve'], {
       OLLAMA_HOST: '127.0.0.1:11434', OLLAMA_MODELS: at('models', 'ollama'),
-      OLLAMA_MAX_LOADED_MODELS: '1', OLLAMA_NUM_PARALLEL: '1', OLLAMA_CONTEXT_LENGTH: '8192',
+      OLLAMA_MAX_LOADED_MODELS: '1', OLLAMA_NUM_PARALLEL: '1', OLLAMA_CONTEXT_LENGTH: '8192', OLLAMA_KEEP_ALIVE: '30m',
     });
     await waitFor('ollama', `${OLLAMA}/api/version`, 30);
   })().finally(() => { ollamaStarting = null; }));
@@ -66,19 +87,22 @@ async function freeMemory() {
   } catch { /* Ollama не запущена */ }
 }
 
-// [имя, название, ГБ на диске, описание]
+// [имя, название, ГБ на диске, описание, для чего]. От лёгких к тяжёлым
 const CATALOG = [
-  ['qwen3.5:2b', 'Qwen 3.5 2B', 2.7, 'Самая быстрая, понимает картинки'],
-  ['qwen3.5:4b', 'Qwen 3.5 4B', 3.3, 'Быстрая, понимает картинки'],
-  ['ministral-3:3b', 'Ministral 3 3B', 3.0, 'Компактная от Mistral'],
-  ['gemma4:e2b-it-qat', 'Gemma 4 E2B', 4.3, 'Лёгкая от Google'],
-  ['ministral-3:8b', 'Ministral 3 8B', 6.0, 'Средняя от Mistral'],
-  ['gemma4:e4b-it-qat', 'Gemma 4 E4B', 6.1, 'Средняя от Google, понимает картинки'],
-  ['qwen3.5:9b', 'Qwen 3.5 9B', 6.6, 'Умнее, понимает картинки'],
-  ['gemma4:12b-it-qat', 'Gemma 4 12B', 7.2, 'Самая умная для 16 ГБ памяти'],
-  ['gpt-oss:20b', 'GPT-OSS 20B', 14, 'Открытая модель OpenAI'],
-  ['qwen3.8:27b', 'Qwen 3.8 27B', 17, 'Сильная в коде и анализе'],
-  ['muse-glimmer-1.5:30b', 'Muse Glimmer 1.5 30B', 19, 'Для кода, от Meta'],
+  ['bonsai-2:4b', 'Bonsai 2 4B', 1.6, 'Для слабых компьютеров, понимает фото', 'all'],
+  ['qwen3.5:4b', 'Qwen 3.5 4B', 3.3, 'Быстрая, понимает фото', 'all'],
+  ['bonsai-2:9b', 'Bonsai 2 9B', 3.2, 'Умная и компактная, понимает фото', 'all'],
+  ['ministral-3:8b', 'Ministral 3 8B', 6.0, 'Хорошо пишет тексты, от Mistral', 'all'],
+  ['gemma4:e4b-it-qat', 'Gemma 4 E4B', 6.1, 'Ровная во всём, понимает фото, от Google', 'all'],
+  ['qwen3.5:9b', 'Qwen 3.5 9B', 6.6, 'Сильная в учёбе и анализе, понимает фото', 'all'],
+  ['mimo-v2.6:9b', 'MiMo 2.6 9B', 6.6, 'Пишет код и работает с инструментами', 'code'],
+  ['gemma4:12b-it-qat', 'Gemma 4 12B', 7.2, 'Хороший русский язык, понимает фото', 'all'],
+  ['bonsai-2:27b', 'Bonsai 2 27B', 8.3, 'Самая умная из тех, что помещаются в 16 ГБ памяти', 'all'],
+  ['gpt-oss:20b', 'GPT-OSS 20B', 14, 'Модель OpenAI, создателей ChatGPT', 'all'],
+  ['gemma4:26b', 'Gemma 4 26B', 16, 'Сильная и быстрая для своего размера', 'all'],
+  ['qwen3.6:27b-coding', 'Qwen 3.6 27B Coding', 18, 'Одна из лучших открытых для кода', 'code'],
+  ['qwen3.8:27b', 'Qwen 3.8 27B', 18, 'Сильная в сложных задачах, понимает фото', 'all'],
+  ['muse-glimmer-1.5:30b', 'Muse Glimmer 1.5', 19, 'Код и работа с инструментами, от Meta', 'code'],
 ];
 let gpu;
 const readGpu = () => (gpu ??= new Promise((r) => execFile('nvidia-smi', ['--query-gpu=name,memory.total', '--format=csv,noheader,nounits'], { windowsHide: true, timeout: 4000 }, (e, out) => {
@@ -94,10 +118,13 @@ export async function offlineState() {
   try {
     models = (await (await fetch(`${OLLAMA}/api/tags`, { signal: AbortSignal.timeout(1500) })).json()).models.map((m) => ({ id: m.name, gb: Math.round(m.size / 1e8) / 10 }));
   } catch { /* не запущена */ }
-  const fit = (gb) => (gb <= vram ? 'fast' : gb <= ram - 6 ? 'slow' : 'no');
+  // Часть памяти всегда занята Windows и открытыми программами
+  const fit = (gb) => (gb <= vram * 0.7 ? 'fast' : gb <= Math.max(vram, ram - 7) ? 'slow' : gb <= ram - 1.5 ? 'tight' : 'no');
+  // Советуем самую умную из тех, что целиком или почти целиком работают на видеокарте, иначе лёгкую
+  const best = CATALOG.filter((c) => c[4] === 'all' && c[2] <= Math.max(vram * 0.85, ram / 5, 1.6)).at(-1)[0];
   return {
-    installed: installed(), packs: packs.state(), hardware: { gpu: name, vram, ram }, models,
-    pulls: Object.fromEntries([...pulls].map(([k, v]) => [k, { percent: v.percent, error: v.error }])),
+    installed: installed(), packs: packs.state(), place: DIR, best, hardware: { gpu: name, vram, ram }, models,
+    pulls: Object.fromEntries([...pulls].map(([k, v]) => [k, { percent: v.percent, error: v.error, stage: v.stage }])),
     catalog: CATALOG.map(([id, title, gb, note]) => ({ id, title, gb, note, fit: fit(gb), has: models.some((m) => m.id === id) })),
   };
 }
@@ -116,12 +143,27 @@ export async function changePack(id, action) {
 }
 export async function pullModel(model) {
   if (!/^[\w.-]+(\/[\w.-]+){0,3}(:[\w.-]+)?$/.test(model)) throw Object.assign(new Error('Такого имени модели не бывает. Пример: qwen3.5:9b'), { http: 400 });
-  await ensureOllama();
   if (pulls.has(model) && !pulls.get(model).error) return;
-  const job = { percent: 0, error: '', ctrl: new AbortController() };
+  const job = { percent: 0, error: '', stage: 'Готовим', ctrl: new AbortController() };
   pulls.set(model, job);
   (async () => {
     try {
+      // Первый раз вместе с моделью ставится движок, отдельно его искать не нужно
+      if (!installed().ollama && !(await alive(`${OLLAMA}/api/version`))) {
+        packs.start('text');
+        for (;;) {
+          const p = packs.state().find((x) => x.id === 'text');
+          if (p.ready) break;
+          if (job.ctrl.signal.aborted) { packs.pause('text'); throw new Error('Остановлено'); }
+          if (p.error) throw new Error(p.error);
+          if (!p.working) throw new Error('загрузка движка остановлена');
+          job.stage = 'Ставим движок'; job.percent = p.percent;
+          await sleep(400);
+        }
+        job.percent = 0;
+      }
+      await ensureOllama();
+      job.stage = 'Скачиваем';
       const res = await fetch(`${OLLAMA}/api/pull`, { method: 'POST', body: JSON.stringify({ model }), signal: job.ctrl.signal });
       const dec = new TextDecoder();
       let buf = '';

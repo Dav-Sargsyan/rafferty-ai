@@ -44,6 +44,7 @@ const SIGNS = {
   openrouter: ['R', '#6a74f0'], nvidia: ['N', '#7cbb12'], zai: ['Z', '#24a8c9'], cohere: ['C', '#e88a6d'], cloudflare: ['F', '#f58a2c'], openai: ['O', '#1c9e7c'], anthropic: ['A', '#c96f4e'],
   xai: ['X', '#8c8c94'], deepseek: ['D', '#4f6df0'], mistral: ['M', '#fa6b23'], cerebras: ['C', '#e4572e'], huggingface: ['H', '#ffcf40'], custom: ['+', '#8c8c94'], ollama: ['П', '#5fb58a'], lmstudio: ['L', '#7f6bf2'],
   meta: ['M', '#3d7cf5'], moonshot: ['K', '#5a6cf0'], qwen: ['Q', '#8463e8'], step: ['S', '#22b0a5'], inkling: ['I', '#c25fd0'], minimax: ['M', '#ef5b7b'], ibm: ['I', '#4a78e0'],
+  agnes: ['A', '#ff6f91'], requesty: ['R', '#3fb6a8'], sealion: ['S', '#e0573d'], vercel: ['V', '#9a9aa2'], bonsai: ['B', '#69a84f'], xiaomi: ['M', '#ff7a1a'],
   local: ['П', '#5fb58a'], horde: ['H', '#d06ad8'],
 };
 function ava(id, small) {
@@ -60,7 +61,7 @@ function pretty(id) {
   if (special) return special;
   return id.split('/').pop().replace(/[:-]free$/, '').split(/[-_: ]+/).map((w) => (UPPER.test(w) ? w.toUpperCase() : w.charAt(0).toUpperCase() + w.slice(1))).join(' ');
 }
-const MAKERS = [[/^(gemini|gemma)/, 'google'], [/^gpt/, 'openai'], [/^kimi/, 'moonshot'], [/^deepseek/, 'deepseek'], [/^glm/, 'zai'], [/^nemotron/, 'nvidia'], [/^qwen/, 'qwen'], [/^command|aya/, 'cohere'], [/^llama/, 'meta'], [/mistral|ministral/, 'mistral'], [/^step/, 'step'], [/^inkling/, 'inkling'], [/^minimax/, 'minimax'], [/^granite/, 'ibm']];
+const MAKERS = [[/^(gemini|gemma)/, 'google'], [/^gpt/, 'openai'], [/^kimi/, 'moonshot'], [/^deepseek/, 'deepseek'], [/^glm/, 'zai'], [/^nemotron/, 'nvidia'], [/^qwen/, 'qwen'], [/^command|aya/, 'cohere'], [/^llama/, 'meta'], [/mistral|ministral/, 'mistral'], [/^step/, 'step'], [/^inkling/, 'inkling'], [/^minimax/, 'minimax'], [/^granite/, 'ibm'], [/^bonsai/, 'bonsai'], [/^mimo/, 'xiaomi'], [/^muse/, 'meta'], [/^agnes/, 'agnes'], [/sea-lion/, 'sealion']];
 const makerOf = (key) => MAKERS.find(([re]) => re.test(key))?.[1] || '';
 const famOf = (key) => families.find((f) => f.key === key);
 const famName = (f) => (f.name || pretty(f.key)).replace(/ (Latest|Preview|\d{4})$/i, '').replace(/^gpt-oss-(\d+)b$/i, 'GPT OSS $1B');
@@ -339,7 +340,7 @@ function renderModels() {
   $('modelList').replaceChildren(...body.flat().filter(Boolean));
 }
 
-$('tip').onclick = () => show('hub');
+$('tip').onclick = () => { hubTab = 'services'; show('hub'); };
 
 // ---------- выбор модели ----------
 let mode = 'one';
@@ -389,7 +390,8 @@ function renderPicker() {
     if (mode === 'one') out.push(option(ava('auto'), 'Авто', TASKS[task].auto, isOn(autoId(task)), () => pick(autoId(task))));
     out.push(...ranked(task).slice(0, 7).map((f) => row(f, task)));
     const local = families.filter((f) => f.local);
-    if (local.length) out.push(el('h3', { textContent: 'Без интернета' }), ...local.map((f) => row(f, 'best')));
+    out.push(el('h3', { textContent: 'Без интернета' }), ...local.map((f) => row(f, 'best')));
+    if (!local.length) out.push(el('button', { type: 'button', className: 'opt', onclick: () => { $('picker').close(); hubTab = 'offline'; show('hub'); } }, ava('local'), el('span', { className: 'what' }, 'Установить модель без лимитов', el('small', { textContent: 'Работает на вашем компьютере' }))));
   }
   for (const p of providers.filter((x) => x.kind === 'own' && x.ready && !x.error)) {
     const list = p.models.filter((m) => !q || `${p.name} ${m}`.toLowerCase().includes(q)).slice(0, q ? 20 : 5);
@@ -476,55 +478,72 @@ function sourceRow(p) {
   p.ready && !p.error && mark, !p.noKey && (p.keyHint || p.base ? iconBtn('gear', `Настроить ${p.name}`, () => connectBox(p)) : p.keyless ? '' : btn('Подключить', () => connectBox(p), RECOMMENDED.includes(p.id) ? 'main' : '')));
 }
 const engineRow = (e) => el('div', { className: 'item' }, ava(e.id), el('div', { className: 'what' }, el('b', { textContent: e.name }), el('small', { textContent: `${e.where}. ${e.note}` })),
-  e.ready ? el('span', { className: 'on-mark', textContent: 'Работает' }) : e.id === 'cloudflare' ? btn('Подключить', () => connectBox(providers.find((p) => p.id === 'cloudflare'))) : btn('Скачать', () => { modelTab = 'offline'; renderModels(); }));
+  e.ready ? el('span', { className: 'on-mark', textContent: 'Работает' }) : e.id === 'cloudflare' ? btn('Подключить', () => connectBox(providers.find((p) => p.id === 'cloudflare'))) : btn('Установить', () => { hubTab = 'offline'; show('hub'); }));
+const gbText = (gb) => `${String(gb).replace('.', ',')} ГБ`;
+const FIT = { fast: ['good', 'Подойдёт, отвечает быстро'], slow: ['good', 'Подойдёт, отвечает спокойно'], tight: ['slow', 'Впритык: закройте остальные программы, иначе компьютер будет тормозить'], no: ['bad', 'Не хватит памяти'] };
+const bar = (percent) => { const b = el('div', { className: 'left load' }, el('i')); b.firstChild.style.width = `${percent}%`; return b; };
+const pullIt = (c) => { const go = () => tryDo(async () => { await api('/api/offline', 'POST', { model: c.id }); await refresh(); }); if (['tight', 'no'].includes(c.fit)) confirmBox(`Скачать ${c.title}?`, `Ей нужно около ${gbText(c.gb + 2)} свободной памяти, а у вас всего ${offline.hardware.ram} ГБ на всё. ${c.fit === 'no' ? 'Скорее всего, она не запустится.' : 'Она может работать очень медленно.'} Займёт на диске ${gbText(c.gb)}.`, 'Скачать', go, 'main'); else go(); };
+const dropIt = (id) => tryDo(async () => { await api('/api/offline', 'DELETE', { model: id }); await refresh(); });
+function modelState(c) {
+  const job = offline.pulls[c.id];
+  if (c.has) return [btn('Спросить', () => chooseAndChat(`ollama/${c.id}`), 'main'), iconBtn('trash', `Удалить ${c.title}`, () => confirmBox(`Удалить ${c.title}?`, 'Чтобы вернуть модель, придётся скачать её заново.', 'Удалить', () => dropIt(c.id)))];
+  if (job && !job.error) return iconBtn('x', 'Остановить загрузку', () => dropIt(c.id));
+  return btn(`Установить`, () => pullIt(c), c.lead ? 'main' : '');
+}
+function modelRow(c) {
+  const job = offline.pulls[c.id];
+  const fit = FIT[c.fit];
+  return el('div', { className: `item${c.lead ? ' lead' : ''}` }, famAva(c.id.split(':')[0]), el('div', { className: 'what' }, el('b', {}, c.title, c.lead && el('span', { className: 'badge', textContent: c.lead })), el('small', { textContent: [c.note, c.gb && gbText(c.gb)].filter(Boolean).join(', ') }), !job && fit && el('small', { className: fit[0], textContent: fit[1] }),
+    job && !job.error && bar(job.percent), job && !job.error && el('small', { textContent: `${job.stage}, ${job.percent}%` }), job?.error && el('small', { className: 'bad', textContent: job.error })), modelState(c));
+}
 function offlineSection() {
-  const { installed, hardware, models, catalog, pulls, packs = [] } = offline;
-  const act = (id, action) => tryDo(async () => { await api('/api/packs', 'POST', { id, action }); await refresh(); });
-  const progress = (percent) => { const b = el('div', { className: 'left load' }, el('i')); b.firstChild.style.width = `${percent}%`; return b; };
-  const out = [el('div', { className: 'list' }, packs.map((p) => el('div', { className: 'item' }, ava('local'), el('div', { className: 'what' }, el('b', { textContent: p.title }), el('small', { textContent: p.note }),
-    !p.ready && (p.working || p.percent > 0) && progress(p.percent), p.working && el('small', { textContent: `${p.stage}, ${p.percent}% из ${String(p.gb).replace('.', ',')} ГБ` }), p.error && el('small', { className: 'bad', textContent: p.error })),
-  p.ready ? [el('span', { className: 'on-mark', textContent: 'Скачано' }), iconBtn('trash', `Удалить: ${p.title}`, () => confirmBox(`Удалить «${p.title}»?`, 'Место на диске освободится. Чтобы вернуть, придётся скачать заново.', 'Удалить', () => act(p.id, 'remove')))]
-    : p.working ? btn('Пауза', () => act(p.id, 'pause'))
-      : [p.percent > 0 && iconBtn('trash', 'Удалить скачанное', () => act(p.id, 'remove')), btn(p.percent > 0 ? `Продолжить с ${p.percent}%` : `Скачать, ${String(p.gb).replace('.', ',')} ГБ`, () => act(p.id, 'start'), 'main')])))];
-  out.push(el('h2', { textContent: 'Модели для чата' }), el('p', { textContent: `Чем ниже в списке, тем умнее и тяжелее.${hardware.ram ? ` У вас ${hardware.ram} ГБ памяти${hardware.gpu ? ` и ${hardware.gpu}, ${hardware.vram} ГБ` : ''}, поэтому советуем отмеченные зелёным.` : ''}` }));
-  const engine = installed.ollama || models.length > 0;
-  const pull = (id) => tryDo(async () => { await api('/api/offline', 'POST', { model: id }); await refresh(); });
-  const drop = (id) => tryDo(async () => { await api('/api/offline', 'DELETE', { model: id }); await refresh(); });
+  const { hardware, models, catalog, packs = [], best, place, pulls } = offline;
+  const out = [];
+  const lead = catalog.find((c) => c.id === best);
+  const gpt = catalog.find((c) => c.id === 'gpt-oss:20b');
+  out.push(el('p', { className: 'src-note first', textContent: `Работают без интернета и лимитов, переписка не покидает компьютер. Нажмите «Установить», остальное программа сделает сама.${hardware.ram ? ` У вас ${hardware.ram} ГБ памяти${hardware.gpu ? ` и ${hardware.gpu}, ${hardware.vram} ГБ` : ''}.` : ''}` }));
+  if (lead) out.push(el('div', { className: 'list' }, modelRow({ ...lead, lead: 'Советуем вам' }), gpt && modelRow({ ...gpt, lead: 'От создателей ChatGPT' })));
+  if (gpt && !gpt.has && ['tight', 'no'].includes(gpt.fit) && families.some((f) => f.key === 'gpt-oss-120b')) out.push(el('p', { className: 'src-note' }, 'Старшая сестра этой модели, GPT OSS 120B, у вас уже есть онлайн и отвечает почти мгновенно. ', el('button', { type: 'button', className: 'link', textContent: 'Спросить её', onclick: () => chooseAndChat('family/gpt-oss-120b') })));
   const known = catalog.map((c) => c.id);
   const extra = [...models.filter((m) => !known.includes(m.id)).map((m) => ({ ...m, title: pretty(m.id), note: '', has: true })), ...Object.keys(pulls).filter((k) => !known.includes(k) && !models.some((m) => m.id === k)).map((id) => ({ id, title: pretty(id), note: '' }))];
-  const FIT = { fast: ['good', 'Подойдёт, отвечает быстро'], slow: ['slow', 'Пойдёт, но отвечает небыстро'], no: ['bad', 'Скорее всего, не хватит памяти'] };
-  out.push(el('div', { className: 'list' }, [...extra, ...catalog].map((c) => {
-    const job = pulls[c.id];
-    const fit = FIT[c.fit];
-    return el('div', { className: 'item' }, famAva(c.id.split(':')[0]), el('div', { className: 'what' }, el('b', { textContent: c.title }), el('small', { textContent: [c.note, c.gb && `${String(c.gb).replace('.', ',')} ГБ`].filter(Boolean).join(', ') }), fit && el('small', { className: fit[0], textContent: fit[1] }), job && !job.error && progress(job.percent), job?.error && el('small', { className: 'bad', textContent: job.error })),
-      c.has ? [el('span', { className: 'on-mark', textContent: 'Скачана' }), iconBtn('trash', `Удалить ${c.title}`, () => confirmBox(`Удалить ${c.title}?`, 'Чтобы вернуть модель, придётся скачать её заново.', 'Удалить', () => drop(c.id)))]
-        : job && !job.error ? [el('span', { className: 'on-mark wait', textContent: `${job.percent}%` }), iconBtn('x', 'Остановить загрузку', () => drop(c.id))]
-          : el('button', { type: 'button', className: 'btn', textContent: 'Скачать', disabled: !engine, title: engine ? '' : 'Сначала скачайте «Чат без интернета»', onclick: () => pull(c.id) }));
-  })));
-  if (!engine) out.push(el('p', { className: 'src-note', textContent: 'Сначала скачайте «Чат без интернета» выше, затем выберите модель.' }));
-  else {
-    const input = el('input', { placeholder: 'Другая модель с ollama.com, например qwen3.5:9b', ariaLabel: 'Имя модели', id: 'pullName' });
-    out.push(el('form', { className: 'more', onsubmit: (e) => { e.preventDefault(); if (input.value.trim()) tryDo(async () => { await api('/api/offline', 'POST', { model: input.value.trim() }); input.value = ''; input.blur(); await refresh(); }); } }, input, el('button', { type: 'submit', className: 'btn', textContent: 'Скачать' })));
-  }
+  out.push(el('h2', { textContent: 'Другие модели' }), el('p', { textContent: 'От лёгких к тяжёлым: чем ниже, тем умнее и требовательнее.' }), el('div', { className: 'list' }, [...extra, ...catalog.filter((c) => c !== lead && c !== gpt)].map(modelRow)));
+  const input = el('input', { placeholder: 'Другая модель с ollama.com, например gemma4:31b', ariaLabel: 'Имя модели', id: 'pullName' });
+  out.push(el('form', { className: 'more', onsubmit: (e) => { e.preventDefault(); if (input.value.trim()) tryDo(async () => { await api('/api/offline', 'POST', { model: input.value.trim() }); input.value = ''; input.blur(); await refresh(); }); } }, input, el('button', { type: 'submit', className: 'btn', textContent: 'Установить' })));
+  const act = (id, action) => tryDo(async () => { await api('/api/packs', 'POST', { id, action }); await refresh(); });
+  out.push(el('h2', { textContent: 'Рисование и диктовка' }), el('p', { textContent: 'Тоже без интернета. Рисует FLUX.2, он же меняет ваши фото по описанию.' }), el('div', { className: 'list' }, packs.filter((p) => p.id !== 'text' || p.ready).map((p) => el('div', { className: 'item' }, ava('local'), el('div', { className: 'what' }, el('b', { textContent: p.id === 'text' ? 'Движок для чата' : p.title }), el('small', { textContent: p.id === 'text' ? 'Нужен всем моделям выше' : `${p.note}, ${gbText(p.gb)}` }),
+    !p.ready && (p.working || p.percent > 0) && bar(p.percent), p.working && el('small', { textContent: `${p.stage}, ${p.percent}%` }), p.error && el('small', { className: 'bad', textContent: p.error })),
+  p.ready ? [el('span', { className: 'on-mark', textContent: 'Установлено' }), iconBtn('trash', `Удалить: ${p.title}`, () => confirmBox(`Удалить «${p.title}»?`, 'Место на диске освободится. Чтобы вернуть, придётся скачать заново.', 'Удалить', () => act(p.id, 'remove')))]
+    : p.working ? btn('Пауза', () => act(p.id, 'pause'))
+      : [p.percent > 0 && iconBtn('trash', 'Удалить скачанное', () => act(p.id, 'remove')), btn(p.percent > 0 ? `Продолжить с ${p.percent}%` : 'Установить', () => act(p.id, 'start'))]))));
+  out.push(el('h2', { textContent: 'Где хранить' }), el('p', { textContent: 'Модели занимают много места. Можно выбрать другой диск или папку, где они уже скачаны.' }), el('div', { className: 'list' }, el('div', { className: 'item' }, ava('local'), el('div', { className: 'what' }, el('small', { textContent: place })), btn('Изменить', () => tryDo(async () => { const dir = await chat.pickFolder(); if (!dir) return; await api('/api/offline/place', 'POST', { dir }); toast('Папка выбрана'); await refresh(); })))));
   return out;
 }
+let hubTab = 'services';
+const HUB_TABS = { services: { title: 'Сервисы', icon: 'plug' }, offline: { title: 'Без интернета', icon: 'offline' }, memory: { title: 'Память', icon: 'mark' }, about: { title: 'Программа', icon: 'gear' } };
 function renderHub() {
+  if (['pullName', 'memoryName'].includes(document.activeElement?.id) && $('hub').firstChild) return;
+  const page = $('hub');
+  if (!page.firstChild) page.append(el('h1', { textContent: 'Настройки' }), el('div', { id: 'hubTabs' }), el('div', { id: 'hubBody' }));
+  if ($('hubTabs').querySelector('.seg')?.dataset.active !== hubTab) swapTabs($('hubTabs'), HUB_TABS, hubTab, (id) => { hubTab = id; renderHub(); enter($('hubBody')); });
   const rank = (p) => (p.ready ? 0 : RECOMMENDED.includes(p.id) ? 1 : 2);
   const group = (kinds) => el('div', { className: 'list' }, providers.filter((p) => kinds.includes(p.kind) && (p.kind !== 'local' || (p.id === 'lmstudio' && p.ready))).sort((a, b) => rank(a) - rank(b)).map(sourceRow));
-  $('hub').replaceChildren(...[el('h1', { textContent: 'Настройки' }), el('p', { textContent: 'Сервисы, откуда приходят модели. Чем больше бесплатных подключено, тем реже кончаются лимиты. Начните с Gemini, Groq и OpenRouter.' }),
-    group(['free', 'local']),
-    el('h2', { textContent: 'Платные' }), el('p', { textContent: '«Авто» их не использует. Деньги тратятся, только если вы сами выберете такую модель.' }), group(['own']),
-    el('h2', { textContent: 'Память' }), el('p', { textContent: 'Это Rafferty AI помнит во всех новых чатах. Скажите в чате «запомни…» или добавьте здесь.' }), el('div', { id: 'memory' }),
-    el('h2', { textContent: 'Перенос ключей' }), el('p', { textContent: 'Если ключи уже добавлены в другой копии Rafferty AI, выберите её файл data/keys.json.' }), btn('Выбрать файл с ключами', importKeys),
-    el('h2', { textContent: 'Для других программ' }), el('p', {}, 'Подходят все, кто умеет работать с OpenAI API. Адрес ', el('b', { textContent: `${location.origin}/v1` }), ', модель ', el('b', { textContent: 'auto' }), ', ключ любой.'), window.desktop && el('h2', { textContent: 'О программе' }), window.desktop && el('div', { className: 'list', id: 'about' })].filter(Boolean));
-  renderAbout();
-  renderMemory();
+  const body = {
+    services: () => [el('p', { className: 'src-note first', textContent: 'Отсюда приходят онлайн-модели. Чем больше бесплатных подключено, тем реже кончаются лимиты. Начните с Gemini, Groq, OpenRouter и Agnes AI.' }), group(['free', 'local']),
+      el('h2', { textContent: 'Платные' }), el('p', { textContent: '«Авто» их не использует. Деньги тратятся, только если вы сами выберете такую модель.' }), group(['own']),
+      el('h2', { textContent: 'Перенос ключей' }), el('p', { textContent: 'Если ключи уже добавлены в другой копии Rafferty AI, выберите её файл data/keys.json.' }), btn('Выбрать файл с ключами', importKeys)],
+    offline: offlineSection,
+    memory: () => [el('p', { className: 'src-note first', textContent: 'Это Rafferty AI помнит во всех новых чатах. Скажите в чате «запомни…» или добавьте здесь.' }), el('div', { id: 'memory' })],
+    about: () => [window.desktop && el('div', { className: 'list', id: 'about' }), el('h2', { textContent: 'Для других программ' }), el('p', {}, 'Подходят все, кто умеет работать с OpenAI API. Адрес ', el('b', { textContent: `${location.origin}/v1` }), ', модель ', el('b', { textContent: 'auto' }), ', ключ любой.')],
+  }[hubTab]();
+  $('hubBody').replaceChildren(...body.flat().filter(Boolean));
+  if (hubTab === 'about') renderAbout();
+  if (hubTab === 'memory') renderMemory();
 }
 async function renderMemory() {
   const box = $('memory');
   if (!box) return;
   const list = await api('/api/memory').catch(() => []);
-  const input = el('input', { placeholder: 'Например: отвечай коротко', ariaLabel: 'Что запомнить', maxLength: 300 });
+  const input = el('input', { placeholder: 'Например: отвечай коротко', ariaLabel: 'Что запомнить', maxLength: 300, id: 'memoryName' });
   box.replaceChildren(list.length ? el('div', { className: 'list' }, list.map((m) => el('div', { className: 'item' }, el('div', { className: 'what' }, m.text, m.projectName && el('small', { textContent: `Только в проекте «${m.projectName}»` })), iconBtn('trash', 'Забыть', () => tryDo(async () => { await api('/api/memory', 'DELETE', { id: m.id }); renderMemory(); }))))) : '',
     el('form', { className: 'more', onsubmit: (e) => { e.preventDefault(); if (input.value.trim()) tryDo(async () => { await api('/api/memory', 'POST', { text: input.value }); renderMemory(); }); } }, input, el('button', { type: 'submit', className: 'btn', textContent: 'Запомнить' })));
 }
@@ -630,7 +649,7 @@ function show(name) {
   view = name;
   if (changed && name !== 'chat') enter($(`view-${name}`));
   if (name === 'models' && changed) { showAll = false; $('modelTabs')?.replaceChildren(); renderModels(); }
-  if (name === 'hub') renderHub();
+  if (name === 'hub') { $('hubTabs')?.replaceChildren(); renderHub(); }
   if (name === 'limits') renderLimits();
   if (name !== 'chat') chat.closePage();
   for (const v of ['chat', 'compare', 'images', 'models', 'limits', 'hub']) $(`view-${v}`).hidden = v !== name;

@@ -91,6 +91,23 @@ export const PROVIDERS = [
     keyUrl: 'https://dash.cloudflare.com/?to=/:account/ai/workers-ai', limit: '10 000 нейронов в день',
   },
 
+  {
+    id: 'agnes', name: 'Agnes AI', kind: 'free',
+    base: 'https://apihub.agnes-ai.com/v1', models: ['agnes-3.0-flash'], verifyModel: 'agnes-3.0-flash',
+    keyUrl: 'https://platform.agnes-ai.com', limit: 'Чат и рисование до 4K бесплатно, пока идёт акция',
+  },
+  {
+    id: 'requesty', name: 'Requesty', kind: 'free',
+    base: 'https://router.requesty.ai/v1', publicModels: true,
+    filter: (m) => Number(m.input_price) === 0 && Number(m.output_price) === 0 && chatOnly(m), verifyModel: 'nvidia/nemotron-3-ultra-550b-a55b',
+    keyUrl: 'https://app.requesty.ai/api-keys', quota: { n: 200, per: 'day', scope: 'provider' }, limit: '200 запросов в день и 20 в минуту',
+  },
+  {
+    id: 'sealion', name: 'SEA-LION', kind: 'free',
+    base: 'https://api.sea-lion.ai/v1', filter: chatOnly,
+    keyUrl: 'https://playground.sea-lion.ai', limit: '10 запросов в минуту, лаборатория AI Singapore',
+  },
+
   // Свой платный или пробный ключ
   { id: 'openai', name: 'OpenAI (ChatGPT)', kind: 'own', base: 'https://api.openai.com/v1', filter: (m) => /^(gpt|o\d|chatgpt)/.test(m.id) && chatOnly(m), keyUrl: 'https://platform.openai.com/api-keys', limit: 'Платно, отдельно от подписки ChatGPT' },
   { id: 'anthropic', name: 'Anthropic (Claude)', kind: 'own', base: 'https://api.anthropic.com/v1', headers: (k) => ({ 'x-api-key': k, 'anthropic-version': '2023-06-01' }), keyUrl: 'https://platform.claude.com/settings/keys', limit: 'Платно, отдельно от подписки Claude' },
@@ -98,6 +115,7 @@ export const PROVIDERS = [
   { id: 'deepseek', name: 'DeepSeek', kind: 'own', base: 'https://api.deepseek.com/v1', keyUrl: 'https://platform.deepseek.com/api_keys', limit: 'Платно' },
   { id: 'mistral', name: 'Mistral', kind: 'own', base: 'https://api.mistral.ai/v1', filter: chatOnly, keyUrl: 'https://console.mistral.ai/api-keys', limit: 'Платно: бесплатный режим больше не включает API' },
   { id: 'cerebras', name: 'Cerebras', kind: 'own', base: 'https://api.cerebras.ai/v1', keyUrl: 'https://cloud.cerebras.ai', limit: 'Пробные $5 на 30 дней, нужна карта' },
+  { id: 'vercel', name: 'Vercel AI Gateway', kind: 'own', base: 'https://ai-gateway.vercel.sh/v1', filter: (m) => m.type === 'language', publicModels: true, keyUrl: 'https://vercel.com/dashboard/ai', limit: 'Каждый месяц $5 в подарок на часть моделей' },
   { id: 'huggingface', name: 'Hugging Face', kind: 'own', base: 'https://router.huggingface.co/v1', publicModels: true, keyUrl: 'https://huggingface.co/settings/tokens', limit: 'Платно: нужны кредиты или PRO' },
   { id: 'custom', name: 'Свой сервер', kind: 'own', needsBase: true, limit: 'Любой адрес, совместимый с OpenAI API' },
 
@@ -114,7 +132,7 @@ export const AUTO_VISION = [
   ['openrouter', /nemotron.*vl/],
   ['kilo', /^particle-ai/],
   ['kilo', /nemotron.*vl/],
-  ['ollama', /^qwen3\.5|^gemma4/],
+  ['ollama', /^bonsai-2|^qwen3\.5|^gemma4|^ministral/],
 ];
 
 // Порядок режима «Авто»: сверху вниз, пока кто-нибудь не ответит.
@@ -129,14 +147,17 @@ export const AUTO = [
   ['groq', /qwen/],
   ['zai', /glm-4\.7-flash/],
   ['google', /^gemini-3\.6-flash$/],
+  ['agnes', /./],
+  ['requesty', /nemotron.*ultra/],
   ['cohere', /command-a/],
+  ['sealion', /./],
   ['nvidia', /kimi|qwen/],
   ['cloudflare', /llama-3\.3-70b/],
   ['openrouter', /^openrouter\/free$/],
   ['kilo', /^kilo-auto\/free$/],
   ['kilo', /nemotron.*super|particle/],
   ['pollinations', /./],
-  ['ollama', /^gemma4:12b|^qwen3\.5:4b/],
+  ['ollama', /^bonsai-2:(27|9)b|^gemma4:12b|^qwen3\.5:(9|4)b/],
   ['ollama', /./],
   ['llm7', /gemma|gpt-oss/],
   ['ovh', /gpt-oss-120b|llama/i],

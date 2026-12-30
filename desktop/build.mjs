@@ -14,9 +14,10 @@ if (what !== 'setup') {
   const src = path.join(HERE, 'out', 'src');
   fs.rmSync(src, { recursive: true, force: true }); // старые файлы не должны попасть в новую версию
   fs.mkdirSync(src, { recursive: true });
-  for (const f of ['server.mjs', 'providers.mjs', 'offline.mjs', 'packs.mjs', 'images.mjs', 'ranking.mjs', 'chats.mjs', 'work.mjs', 'web.mjs', 'usage.mjs', 'computer.ps1']) fs.copyFileSync(path.join(ROOT, f), path.join(src, f));
+  for (const f of ['server.mjs', 'providers.mjs', 'offline.mjs', 'packs.mjs', 'images.mjs', 'ranking.mjs', 'chats.mjs', 'work.mjs', 'web.mjs', 'usage.mjs', 'docs.mjs', 'computer.ps1']) fs.copyFileSync(path.join(ROOT, f), path.join(src, f));
   for (const f of ['main.mjs', 'updater.mjs', 'preload.cjs', 'overlay.html', 'overlay.js']) fs.copyFileSync(path.join(HERE, f), path.join(src, f));
   fs.copyFileSync(path.join(HERE, 'art', 'icon.ico'), path.join(src, 'icon.ico'));
+  fs.cpSync(path.join(ROOT, 'vendor'), path.join(src, 'vendor'), { recursive: true });
   fs.cpSync(path.join(ROOT, 'public'), path.join(src, 'public'), { recursive: true });
   fs.writeFileSync(path.join(src, 'package.json'), JSON.stringify({ name: 'rafferty-ai', productName: 'Rafferty AI', version: VERSION, main: 'main.mjs', type: 'module' }));
   await packager({

@@ -1,5 +1,5 @@
 // Окно приложения Rafferty AI
-import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeTheme, net, safeStorage, screen, session, shell } from 'electron';
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeTheme, net, Notification, safeStorage, screen, session, shell } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -54,10 +54,30 @@ async function start() {
 
   const own = (e) => ours(e.senderFrame?.url || '');
   ipcMain.handle('pick-folder', async (e) => (own(e) ? (await dialog.showOpenDialog(win, { title: 'Папка проекта', properties: ['openDirectory', 'createDirectory'] })).filePaths[0] : undefined));
+  ipcMain.handle('save-pdf', async (e, id, title) => {
+    if (!own(e) || !/^[0-9a-f-]{36}$/.test(id)) return false;
+    const { filePath } = await dialog.showSaveDialog(win, { defaultPath: `${String(title || 'Страница').replace(/[\\/:*?"<>|]/g, '')}.pdf`, filters: [{ name: 'PDF', extensions: ['pdf'] }] });
+    if (!filePath) return false;
+    const page = new BrowserWindow({ show: false, width: 1000, height: 1400, webPreferences: { sandbox: true, contextIsolation: true } });
+    try { await page.loadURL(`${origin}/preview/${id}`); await new Promise((ok) => setTimeout(ok, 700)); fs.writeFileSync(filePath, await page.webContents.printToPDF({ printBackground: true, pageSize: 'A4' })); } finally { page.destroy(); }
+    return true;
+  });
   ipcMain.on('theme', (e, t) => { if (own(e)) nativeTheme.themeSource = { light: 'light', dark: 'dark' }[t] || 'system'; });
   ipcMain.on('stop', (e) => { if (e.sender === overlay?.webContents) chats.stopAll(); });
   globalShortcut.register('Control+Alt+Q', () => chats.stopAll());
   chats.events.on('screen', (on) => { holding = on; watch(on); });
+  // Долгое дело закончилось, а окно свёрнуто или закрыто другим: сообщаем
+  const states = new Map();
+  chats.events.on('event', (e) => {
+    if (!e.meta) return;
+    const was = states.get(e.chat);
+    states.set(e.chat, e.meta.status);
+    if (win.isDestroyed() || win.isFocused() || holding || was === e.meta.status || !was || !Notification.isSupported()) return;
+    if (e.meta.status !== 'waiting' && !(e.meta.status === 'idle' && was === 'working')) return;
+    const n = new Notification({ title: e.meta.title, body: e.meta.status === 'waiting' ? 'Нужен ваш ответ' : 'Готово', silent: false });
+    n.on('click', () => { if (win.isMinimized()) win.restore(); win.show(); win.focus(); });
+    n.show();
+  });
   // Модель ждёт ответа: показываем окно, после ответа снова убираем
   chats.events.on('event', (e) => { if (holding && e.meta && (e.meta.status === 'waiting') !== asking) { asking = e.meta.status === 'waiting'; watch(!asking); } });
 

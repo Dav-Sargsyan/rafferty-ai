@@ -238,3 +238,22 @@ test('одинаковые модели разных сервисов сходя
   const s = new Map(buildScores([{ id: 'a/big', benchmarks: { artificial_analysis: { intelligence_index: 50 } } }, { id: 'a/none' }]));
   assert.deepEqual([s.get('big').mind, s.get('none').mind], [50, 0]);
 });
+test('Word и Excel превращаются в текст, испорченный документ объясняется словами', async () => {
+  const { readDoc } = await import('./docs.mjs');
+  const zlib = await import('node:zlib');
+  const zip = (files) => {
+    const local = []; const central = []; let at = 0;
+    for (const [name, text] of Object.entries(files)) {
+      const data = zlib.deflateRawSync(Buffer.from(text)); const n = Buffer.from(name);
+      const h = Buffer.alloc(30); h.writeUInt32LE(0x04034b50, 0); h.writeUInt16LE(8, 8); h.writeUInt32LE(data.length, 18); h.writeUInt16LE(n.length, 26);
+      const c = Buffer.alloc(46); c.writeUInt32LE(0x02014b50, 0); c.writeUInt16LE(8, 10); c.writeUInt32LE(data.length, 20); c.writeUInt16LE(n.length, 28); c.writeUInt32LE(at, 42);
+      local.push(h, n, data); central.push(c, n); at += 30 + n.length + data.length;
+    }
+    const dirs = Buffer.concat(central); const e = Buffer.alloc(22); e.writeUInt32LE(0x06054b50, 0); e.writeUInt16LE(Object.keys(files).length, 10); e.writeUInt32LE(at, 16);
+    return Buffer.concat([...local, dirs, e]);
+  };
+  assert.equal(await readDoc('a.docx', zip({ 'word/document.xml': '<w:p><w:t>Счёт &amp; акт</w:t></w:p><w:tbl><w:tr><w:tc><w:p><w:t>Цена</w:t></w:p></w:tc><w:tc><w:p><w:t>100</w:t></w:p></w:tc></w:tr></w:tbl>' })), 'Счёт & акт\nЦена\t100');
+  assert.equal(await readDoc('a.xlsx', zip({ 'xl/workbook.xml': '<sheet name="Лист" sheetId="1"/>', 'xl/sharedStrings.xml': '<si><t>Чай</t></si>', 'xl/worksheets/sheet1.xml': '<row r="1"><c r="A1" t="s"><v>0</v></c><c r="C1"><v>7</v></c></row>' })), '## Лист\nЧай\t\t7');
+  await assert.rejects(readDoc('a.docx', Buffer.from('мусор')), /повреждён/);
+  await assert.rejects(readDoc('a.pdf', Buffer.from('мусор')), /PDF/);
+});

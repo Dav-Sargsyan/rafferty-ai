@@ -5,6 +5,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { searchWeb, readPage } from './web.mjs';
+import { isDoc, readDoc } from './docs.mjs';
 import { DANGER, Screen, checkFolder, cut, fail, findApp, inside, isTerminal, readText, replaceOnce, report, searchFiles, startCommand, walk } from './work.mjs';
 
 const MAX_STEPS = 80;
@@ -34,7 +35,7 @@ const LOAD_FILES = tool('use_files', 'Turn on tools for files and commands: writ
 const LOAD_SCREEN = tool('use_computer', 'Turn on control of the mouse, keyboard and windows of the user\'s computer. Call it when the user asks to open or operate programs.');
 const FILES = [
   tool('list_files', 'List files and folders, two levels deep.', { path: S('Path inside the working folder, "." for the root') }),
-  tool('read_file', 'Read a text file with line numbers.', { path: S('File path'), from: N('First line'), to: N('Last line') }, ['path']),
+  tool('read_file', 'Read a file with line numbers: text, code, PDF, Word, Excel, PowerPoint.', { path: S('File path'), from: N('First line'), to: N('Last line') }, ['path']),
   tool('search_files', 'Find text in the files of the working folder.', { text: S('Text to find') }),
   tool('write_file', 'Create a file or replace it completely.', { path: S('File path'), content: S('Full content') }),
   tool('edit_file', 'Replace one exact fragment that occurs once in the file.', { path: S('File path'), old: S('Exact existing text'), new: S('Replacement') }),
@@ -227,7 +228,8 @@ export function createChats({ dataDir, readJson, writeJson, think, images, makeS
     },
     async list_files(c, a) { const f = workspace(c); if (!fs.existsSync(f)) return '(empty folder)'; const out = []; walk(f, inside(f, a.path), 2, out); return out.join('\n') || '(empty folder)'; },
     async read_file(c, a) {
-      const lines = readText(inside(workspace(c), a.path)).split('\n');
+      const file = inside(workspace(c), a.path);
+      const lines = (isDoc(file) ? await readDoc(file, fs.readFileSync(file)) : readText(file)).split('\n');
       const from = Math.max(1, Number(a.from) || 1);
       const to = Math.min(lines.length, Number(a.to) || from + 399);
       return cut(lines.slice(from - 1, to).map((l, i) => `${from + i}\t${l}`).join('\n'), 24_000) + (to < lines.length ? `\n(${lines.length} lines in total)` : '');
@@ -372,7 +374,7 @@ export function createChats({ dataDir, readJson, writeJson, think, images, makeS
         const speak = (key) => (piece) => { if (!piece) return; if (note) { drop(c, note); note = null; } live ??= add(c, { type: 'text', text: '', think: '', live: true }); live[key] += piece; emit(c, { n: live.n, [key]: piece }); };
         let r;
         try {
-          r = await think({ messages: pack(c), retry: () => pack(c, ROOM / 3), tools, model: c.model, need: c.use.screen ? 'screen' : c.use.files ? 'agent' : '', prefer: c.via, chat: c.id, kind: i ? 'step' : 'chat', signal, onText: speak('text'), onThink: speak('think'),
+          r = await think({ messages: pack(c), retry: () => pack(c, ROOM / 3), small: () => pack(c, 16_000), onNote: (text) => { if (note) change(c, note, { text }); else note = add(c, { type: 'note', text }); }, tools, model: c.model, need: c.use.screen ? 'screen' : c.use.files ? 'agent' : '', prefer: c.via, chat: c.id, kind: i ? 'step' : 'chat', signal, onText: speak('text'), onThink: speak('think'),
             onReset: () => { if (live) { drop(c, live); live = null; } if (draft) { drop(c, draft); draft = null; } },
             onTool: (name, size) => { if (size < 400) return; if (!draft) draft = add(c, { type: 'draft', tool: name, size }); else if (size - draft.size > 250) change(c, draft, { size }); },
             onWait: (s) => { const text = `Бесплатные лимиты на паузе. Продолжу через ${s} с`; if (note) change(c, note, { text }); else note = add(c, { type: 'note', text }); } });

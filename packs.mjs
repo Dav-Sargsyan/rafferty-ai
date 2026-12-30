@@ -52,7 +52,7 @@ export function createPacks(DIR, packs = PACKS, unzip = unzipWithWindows) {
           try {
             for await (const c of res.body) {
               if (failed) throw failed;
-              if (!out.write(c)) await new Promise((r) => { out.once('drain', r); out.once('error', r); });
+              if (!out.write(c)) await new Promise((r) => { const go = () => { out.off('drain', go); out.off('error', go); r(); }; out.on('drain', go); out.on('error', go); });
             }
           } finally { await new Promise((r) => { out.once('close', r); out.end(); if (failed) r(); }); }
           if (failed) throw failed;

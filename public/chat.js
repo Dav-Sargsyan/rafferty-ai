@@ -286,6 +286,7 @@ export function createChat(ui) {
       } },
       { icon: 'folder', text: 'В проект', run: () => menu(anchor, [...projects.map((p) => ({ icon: 'folder', text: p.name, on: c.project === p.id, run: () => patch(c.id, { project: p.id }) })), c.project && { icon: 'x', text: 'Без проекта', run: () => patch(c.id, { project: '' }) }, { icon: 'plus', text: 'Новый проект', run: () => projectBox() }]) },
       c.undo && !['working', 'waiting'].includes(c.status) && { icon: 'undo', text: 'Отменить правки в файлах', note: plural(c.undo, 'файл', 'файла', 'файлов'), run: () => confirmBox('Отменить правки?', 'Файлы, которые изменила модель в этом чате, станут прежними. Ваши правки в них после этого тоже пропадут.', 'Отменить правки', async () => { await api(`/api/chats/${c.id}/undo`, 'POST', {}); toast('Файлы возвращены'); }) },
+      { icon: 'save', text: 'Сохранить как файл', run: () => tryDo(async () => { const f = await api(`/api/chats/${c.id}`); const text = [`# ${f.title}`, ...f.log.map((i) => (i.type === 'user' ? `**Вы:** ${i.text}` : i.type === 'text' ? i.text : i.type === 'step' && i.tool !== 'ask_user' ? `_${titleOf(i)}_` : '')).filter(Boolean)].join('\n\n'); const a = el('a', { href: URL.createObjectURL(new Blob([text], { type: 'text/markdown' })), download: `${f.title.replace(/[\\/:*?"<>|]/g, '').slice(0, 60)}.md` }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }) },
       { icon: 'trash', text: 'Удалить', danger: true, run: () => confirmBox('Удалить чат?', `«${c.title}» исчезнет навсегда. Файлы на диске останутся.`, 'Удалить', async () => { await api(`/api/chats/${c.id}`, 'DELETE'); if (id === c.id) open(null); }) },
     ]);
   }
@@ -330,7 +331,7 @@ export function createChat(ui) {
     const frame = el('iframe', { title: p.title });
     frame.setAttribute('sandbox', 'allow-scripts allow-modals allow-pointer-lock');
     frame.src = `/preview/${p.id}`;
-    $('pane').replaceChildren(el('header', {}, icon('page'), el('b', { textContent: p.title }), iconBtn('retry', 'Перезагрузить', () => openPage(p)), iconBtn('save', 'Сохранить как файл', () => tryDo(async () => { const b = await (await fetch(`/preview/${p.id}`)).blob(); const a = el('a', { href: URL.createObjectURL(b), download: `${p.title.replace(/[\\/:*?"<>|]/g, '')}.html` }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); })), iconBtn('full', 'Во всё окно', () => $('pane').classList.toggle('full')), iconBtn('x', 'Закрыть', closePage)), frame);
+    $('pane').replaceChildren(el('header', {}, icon('page'), el('b', { textContent: p.title }), iconBtn('retry', 'Перезагрузить', () => openPage(p)), iconBtn('save', 'Сохранить как файл', () => tryDo(async () => { const b = await (await fetch(`/preview/${p.id}`)).blob(); const a = el('a', { href: URL.createObjectURL(b), download: `${p.title.replace(/[\\/:*?"<>|]/g, '')}.html` }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); })), window.desktop?.savePdf && iconBtn('file', 'Сохранить в PDF', () => tryDo(async () => { if (await window.desktop.savePdf(p.id, p.title)) toast('PDF сохранён'); })), iconBtn('full', 'Во всё окно', () => $('pane').classList.toggle('full')), iconBtn('x', 'Закрыть', closePage)), frame);
     if ($('pane').hidden) { $('pane').hidden = false; enter($('pane')); }
   }
   function closePage() { $('pane').hidden = true; $('pane').classList.remove('full'); $('pane').replaceChildren(); }
@@ -368,16 +369,25 @@ export function createChat(ui) {
       g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height); g.drawImage(bmp, 0, 0, cv.width, cv.height);
       return setPhoto(cv.toDataURL('image/jpeg', 0.88));
     }
+    if (/\.(pdf|docx|xlsx|pptx|odt)$/i.test(file.name)) {
+      if (file.size > 40e6) return toast('Документ больше 40 МБ, такой пока не прочитать');
+      toast(`Читаем ${file.name}…`);
+      const res = await fetch('/api/doc', { method: 'POST', headers: { 'x-name': encodeURIComponent(file.name) }, body: file }).catch(() => null);
+      const j = await res?.json().catch(() => null);
+      if (!res?.ok) return toast(j?.error?.message || 'Документ не прочитался');
+      files.push({ name: file.name, text: j.text });
+      return renderChips();
+    }
     if (file.size > 400_000) return toast('Файл слишком большой. Положите его в папку и выберите её через «плюс»');
     const text = await file.text();
-    if (text.includes('\u0000') || text.includes('\uFFFD\uFFFD')) return toast('Пока читаю фото и текстовые файлы: код, таблицы CSV, заметки');
+    if (text.includes('\u0000') || text.includes('\uFFFD\uFFFD')) return toast('Такой файл не прочитать. Подойдут фото, PDF, Word, Excel, PowerPoint и текст');
     files.push({ name: file.name, text });
     renderChips();
   }
   const takeAll = async (l) => { for (const f of [...l].slice(0, 8)) await takeFile(f); $('chatInput').focus(); };
   const setFolder = (f) => { folder = f; if (id) patch(id, { folder: f }); renderChips(); };
   $('attach').onclick = (e) => menu(e.currentTarget, [
-    { icon: 'clip', text: 'Фото или файл', note: 'Можно и перетащить в окно', run: () => $('file').click() },
+    { icon: 'clip', text: 'Фото или файл', note: 'PDF, Word, Excel, код. Можно перетащить', run: () => $('file').click() },
     { icon: 'folder', text: 'Работать с папкой', note: 'Код, документы, команды', run: () => tryDo(async () => { const f = await pickFolder(); if (f) setFolder(f); }) },
     { icon: 'brush', text: 'Нарисовать картинку', run: () => { setDrawing(true); $('chatInput').focus(); } },
     { icon: 'screen', text: 'Сделать на компьютере', note: 'Откроет программы и нажмёт кнопки', run: () => { const t = $('chatInput'); t.value = t.value || 'Сделай на моём компьютере: '; grow(t); t.focus(); } },
@@ -487,7 +497,7 @@ export function createChat(ui) {
   }
   document.addEventListener('keydown', (e) => { if ((e.ctrlKey || e.metaKey) && e.code === 'KeyK') { e.preventDefault(); if (!$('box').open) searchBox(); } });
   return {
-    open, search: searchBox, renderSide, renderHead, closePage, kilo, plural, draw: (on) => setDrawing(on), get drawing() { return drawing; }, get id() { return id; },
+    pickFolder, open, search: searchBox, renderSide, renderHead, closePage, kilo, plural, draw: (on) => setDrawing(on), get drawing() { return drawing; }, get id() { return id; },
     modelChanged: (m) => { if (id) patch(id, { model: m }); }, projectBox, start: async () => { await bring().catch(() => {}); await list(); }, files: () => $('file').click(), folder: () => tryDo(async () => { const f = await pickFolder(); if (f) setFolder(f); }),
   };
 }

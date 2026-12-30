@@ -6,5 +6,6 @@ contextBridge.exposeInMainWorld('desktop', {
   updateCheck: () => ipcRenderer.invoke('update-check'),
   updateInstall: () => ipcRenderer.invoke('update-install'),
   onUpdate: (run) => ipcRenderer.on('update', (e, s) => run(s)),
+  savePdf: (id, title) => ipcRenderer.invoke('save-pdf', id, title),
   stop: () => ipcRenderer.send('stop'),
 });
