@@ -16,7 +16,7 @@ const STATE = { open: 'Включаем микрофон', listen: 'Говори
 export function createVoice({ el, icon, iconBtn, btn, toast, toWav, chat }) {
   let box = null; let ctx; let stream; let node; let state = 'open'; let level = 0; let shown = 0;
   let muted = false; let voices = [];
-  const spoken = new Map(); let queue = 0; let turn = 0; let raf; let label; let line; let slot; let muteBtn; let asked = 0;
+  const spoken = new Map(); const alive = new Set(); let queue = 0; let turn = 0; let raf; let label; let line; let slot; let muteBtn; let asked = 0;
   const set = (s) => { state = s; if (!box) return; box.dataset.state = s; label.textContent = STATE[s]; };
 
   // ---------- речь ----------
@@ -34,12 +34,15 @@ export function createVoice({ el, icon, iconBtn, btn, toast, toWav, chat }) {
     const mine = turn;
     queue++;
     u.onstart = () => { if (mine === turn) { set('talk'); line.textContent = text; } };
-    u.onend = u.onerror = () => { if (mine !== turn) return; queue--; settle(); };
+    // Держим фразу в памяти и не ждём вечно: иногда Windows теряет её и не сообщает, что договорила
+    alive.add(u);
+    const timer = setTimeout(() => u.onend(), 7000 + text.length * 130);
+    u.onend = u.onerror = () => { clearTimeout(timer); if (!alive.delete(u) || mine !== turn) return; queue--; settle(); };
     speechSynthesis.speak(u);
   }
   function hush() { turn++; queue = 0; speechSynthesis.cancel(); }
   let last = null;
-  function settle() { if (!queue && last && last.status === 'idle' && ['talk', 'think'].includes(state)) set(muted ? 'mute' : 'listen'); }
+  function settle() { if (!queue && last && state === 'talk' && last.status === 'working') set('think'); if (!queue && last && last.status === 'idle' && ['talk', 'think'].includes(state)) set(muted ? 'mute' : 'listen'); }
 
   // ---------- что происходит в чате ----------
   function onChat(log, c, askNode) {
@@ -53,6 +56,8 @@ export function createVoice({ el, icon, iconBtn, btn, toast, toWav, chat }) {
     if (from < 0 || log[from].n <= skip) return;
     for (const i of log.slice(from + 1)) {
       if (i.type === 'error' && !spoken.has(i.n)) { spoken.set(i.n, 1); talk('Не получилось ответить. Попробуйте ещё раз.'); }
+      // Заминку не прячем за словом «Думаю»: пишем и один раз говорим, чего ждём
+      if (i.type === 'note' && i.text !== 'Остановлено') { if (state === 'think') line.textContent = i.text; if (!spoken.has(i.n)) { spoken.set(i.n, 1); talk(/интернет/.test(i.text) ? 'Нет связи с интернетом, пробую снова' : /лимит/.test(i.text) ? 'Лимиты на паузе, подождите немного' : i.text); } }
       if (i.type !== 'text' || !i.text) continue;
       const at = spoken.get(i.n) || 0;
       const s = sentences(i.text.slice(at), !i.live);

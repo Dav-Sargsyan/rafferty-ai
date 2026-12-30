@@ -111,3 +111,21 @@ html:has(.quick), .quick { background: transparent; }
 }
 .quick .user p { background: var(--hover); }
 @media (max-width: 760px) { #plans .item, #phoneBox .item, #appBox .item { flex-wrap: nowrap; } }
+
+/* Избранные модели */
+.star { flex: none; opacity: .45; }
+.star svg { width: 18px; height: 18px; transition: transform .35s cubic-bezier(.3, 1.9, .5, 1), fill .2s; }
+.star:hover, .star:focus-visible { opacity: 1; }
+.star.on { opacity: 1; color: #f0a72e; }
+.star.on svg { fill: currentColor; transform: scale(1.08); }
+.star:active svg { transform: scale(.7) rotate(-20deg); }
+.rankrow, .optrow { display: flex; align-items: center; }
+.rankrow { padding-right: 12px; }
+.rankrow + .rankrow { border-top: 1px solid var(--line); }
+.rankrow > .rank, .optrow > .opt { flex: 1; min-width: 0; width: auto; }
+.optrow { border-radius: 12px; }
+.optrow .star { width: 32px; height: 32px; margin-right: 4px; opacity: .3; transition: opacity .15s; }
+#picker { width: 460px; }
+.optrow:hover .star, .optrow .star:focus-visible, .optrow .star.on { opacity: 1; }
+.fav .place { display: none; }
+@media (hover: none) { .optrow .star { opacity: .5; } }

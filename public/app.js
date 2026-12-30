@@ -16,6 +16,7 @@ const el = (tag, props = {}, ...kids) => {
   return n;
 };
 const ICONS = {
+  star: '<path d="m12 3.800 2.500 5.200 5.700.800-4.100 4 1 5.700-5.100-2.700-5.100 2.700 1-5.700-4.100-4 5.700-.800z"/>',
   clock: '<circle cx="12" cy="12" r="8.500"/><path d="M12 7.500V12l3 2"/>', film: '<rect x="3" y="5" width="13" height="14" rx="3"/><path d="m16 10.500 5-3v9l-5-3"/>', wave: '<path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 10.500v3"/>', phone: '<rect x="6.500" y="2.500" width="11" height="19" rx="3"/><path d="M11 18.500h2"/>', play: '<path d="M8 5.500v13l10.500-6.500z" fill="currentColor"/>', mute: '<path d="M4 9.500v5h3.500L12 18.500v-13L7.500 9.500z"/><path d="m16 10 4 4M20 10l-4 4"/>', gem: '<path d="M7 4.500h10l4 5.500-9 10L3 10z"/><path d="M3 10h18M9 10l3 10 3-10-2-5.500"/>', doc: '<path d="M7 3h6.500L19 8.500V19a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M8.500 12h7M8.500 16h5"/>',
   panel: '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/>',
   edit: '<path d="M12 4H7a3 3 0 0 0-3 3v10a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-5"/><path d="M18.4 3.6a1.9 1.9 0 0 1 2.7 2.7L13 14.4 9.5 15l.6-3.5z"/>',
@@ -268,6 +269,8 @@ const TASKS = {
   fast: { title: 'Быстрые', icon: 'bolt', auto: 'Отвечает почти сразу', text: 'Перевести, сократить, подсказать. Скорость измерена на ваших запросах.' },
   photo: { title: 'Фото', icon: 'image', auto: 'Лучше всех понимает снимки', text: 'Разбирают фотографии, скриншоты и документы.' },
 };
+// В меню выбора у моделей без тестов своя вкладка, чтобы не листать до них весь рейтинг
+const PICK_TABS = { ...TASKS, fresh: { title: 'Новые', icon: 'spark' } };
 const STRENGTH = ['Без оценки', 'Лёгкая', 'Простая', 'Средняя', 'Сильная', 'Очень сильная'];
 const USES = {
   best: ['Нет независимых тестов', 'Мелочи: перевести, сократить, подсказать', 'Простые вопросы и короткие тексты', 'Повседневные вопросы, тексты, учёба', 'Почти любые задачи, в том числе сложные', 'Сложные вопросы, анализ, большие тексты'],
@@ -320,11 +323,30 @@ function familyRow(f, i, t) {
     el('span', { className: 'what' }, el('b', { textContent: famName(f) }), el('small', { textContent: (USES[t] || USES.best)[n] }), extra && el('small', { className: 'extra', textContent: extra.charAt(0).toUpperCase() + extra.slice(1) })),
     el('span', { className: 'power' }, n ? bars(n, t === 'code' ? 'Код' : 'Сила') : '', el('small', { textContent: STRENGTH[n] })));
   row.style.setProperty('--i', Math.min(i, 12));
-  return row;
+  return el('div', { className: 'rankrow' }, row, star(`family/${f.key}`, famName(f)));
 }
+// Избранное: звёздочка у любой модели, список виден первым в меню выбора
+let fav = load('fav', []);
+const isFav = (id) => fav.includes(id);
+function star(id, name) {
+  const label = (x, on) => { x.classList.toggle('on', on); x.ariaPressed = String(on); x.title = x.ariaLabel = on ? `Убрать из избранного: ${name}` : `В избранное: ${name}`; };
+  const b = el('button', { type: 'button', className: 'icon star', onclick: (e) => {
+    e.stopPropagation();
+    fav = isFav(id) ? fav.filter((x) => x !== id) : [...fav, id];
+    save('fav', fav);
+    const on = isFav(id);
+    // Все звёздочки этой модели на экране меняются сразу, список под рукой не прыгает
+    for (const x of document.querySelectorAll('.star')) if (x.dataset.id === id) label(x, on);
+    toast(on ? `${name} в избранном` : `${name} больше не в избранном`);
+    if (modelTab === 'fav' && !$('view-models').hidden && !$('picker').open) renderModels();
+  } }, icon('star'));
+  b.dataset.id = id; label(b, isFav(id));
+  return b;
+}
+const untested = () => families.filter((f) => !f.local && !f.mind).sort((a, b) => (a.busy ? 1 : 0) - (b.busy ? 1 : 0) || famName(a).localeCompare(famName(b)));
 let modelTab = 'best';
 let showAll = false;
-const MODEL_TABS = { ...TASKS, draw: { title: 'Рисование', icon: 'brush', text: 'Создают картинки по описанию.' }, offline: { title: 'Без интернета', icon: 'offline', text: 'Скачиваются один раз и работают на вашем компьютере без лимитов.' } };
+const MODEL_TABS = { fav: { title: 'Избранное', icon: 'star', text: 'Ваши модели. Они же показываются первыми в меню выбора.' }, ...TASKS, draw: { title: 'Рисование', icon: 'brush', text: 'Создают картинки по описанию.' }, offline: { title: 'Без интернета', icon: 'offline', text: 'Скачиваются один раз и работают на вашем компьютере без лимитов.' } };
 function renderModels() {
   if (document.activeElement?.id === 'pullName') return;
   const page = $('models');
@@ -335,18 +357,23 @@ function renderModels() {
   let body;
   if (modelTab === 'draw') body = [el('div', { className: 'list' }, pictures.engines.map(engineRow))];
   else if (modelTab === 'offline') body = offlineSection();
+  else if (modelTab === 'fav') {
+    const row = (id) => { const f = id.startsWith('family/') && famOf(id.slice(7)); if (f) return familyRow(f, 0, 'best'); return el('div', { className: 'rankrow' }, el('button', { type: 'button', className: 'rank', onclick: () => chooseAndChat(id) }, signOf(id), el('span', { className: 'what' }, el('b', { textContent: nameOf(id) }), el('small', { textContent: id.startsWith('family/') ? 'Сейчас недоступна' : provName(split(id)[0]) }))), star(id, nameOf(id))); };
+    body = [fav.length ? el('div', { className: 'list fav' }, fav.map(row)) : el('div', { className: 'none' }, 'Нажмите звёздочку у любой модели, и она появится здесь', el('br'), btn('К списку моделей', () => { modelTab = 'best'; renderModels(); }))];
+  }
   else {
     const list = ranked(modelTab);
-    const rest = modelTab === 'best' ? families.filter((f) => !f.local && !f.mind) : [];
-    const shown = showAll ? [...list, ...rest] : list.slice(0, 8);
+    const rest = modelTab === 'best' ? untested() : [];
+    const shown = showAll ? list : list.slice(0, 8);
     body = [
       el('button', { type: 'button', className: 'rank auto', onclick: () => chooseAndChat(autoId(modelTab)) }, ava('auto'), el('span', { className: 'what' }, el('b', { textContent: 'Авто' }), el('small', { textContent: `${t.auto}. Если занята, ответит следующая по списку` })), el('span', { className: 'btn main', textContent: 'Советуем' })),
       list.length ? el('div', { className: 'list' }, shown.map((f, i) => familyRow(f, i, modelTab))) : el('div', { className: 'none' }, modelTab === 'fast' ? 'Скорость ещё не измерена. Задайте несколько вопросов, и список появится.' : 'Подключите хотя бы один сервис, и модели появятся здесь.', el('br'), btn('К подключениям', () => show('hub'))),
-      !showAll && list.length + rest.length > 8 ? el('div', { className: 'end-row' }, btn(`Показать ещё ${list.length + rest.length - 8}`, () => { showAll = true; renderModels(); })) : '',
+      !showAll && list.length > 8 ? el('div', { className: 'end-row' }, btn(`Показать ещё ${list.length - 8}`, () => { showAll = true; renderModels(); })) : '',
       list.length ? el('p', { className: 'src-note' }, 'Сила по независимым тестам Artificial Analysis и Design Arena, данные ', el('a', { href: 'https://openrouter.ai/rankings', target: '_blank', rel: 'noopener noreferrer', textContent: 'OpenRouter' }), '. Где общего балла нет, он рассчитан по смежным тестам.') : '',
+      rest.length ? [el('h2', { textContent: 'Новые, без тестов' }), el('p', { textContent: 'Независимых оценок ещё нет, поэтому «Авто» их почти не берёт. Выбрать можно любую.' }), el('div', { className: 'list' }, rest.map((f) => familyRow(f, 0, 'best')))] : '',
     ];
   }
-  $('modelList').replaceChildren(...body.flat().filter(Boolean));
+  $('modelList').replaceChildren(...body.flat(2).filter(Boolean));
 }
 
 $('tip').onclick = () => { hubTab = 'services'; show('hub'); };
@@ -369,10 +396,11 @@ function openPicker(m, anchor) {
   renderPicker();
   const d = $('picker');
   const r = anchor.getBoundingClientRect();
-  const above = r.top - 20;
-  const below = innerHeight - r.bottom - 20;
-  const down = below > 380 || below > above;
-  d.style.cssText = `left:${Math.max(12, Math.min(r.left, innerWidth - 432))}px;max-height:${Math.min(540, down ? below : above)}px;transform-origin:${down ? 'top' : 'bottom'} left;${down ? `top:${r.bottom + 8}px;bottom:auto` : `bottom:${innerHeight - r.top + 8}px;top:auto`}`;
+  const down = innerHeight - r.bottom > r.top;
+  const high = mode === 'draw' ? Math.min(540, innerHeight - 24) : Math.min(620, innerHeight - 24);
+  // Меню высокое всегда: если с одной стороны не помещается, заходит на поле ввода
+  const top = Math.max(12, Math.min(down ? r.bottom + 8 : r.top - 8 - high, innerHeight - high - 12));
+  d.style.cssText = `left:${Math.max(12, Math.min(r.left, innerWidth - 472))}px;max-height:${high}px;transform-origin:${down ? 'top' : 'bottom'} left;top:${top}px;bottom:auto`;
   d.showModal();
 }
 function renderPicker() {
@@ -385,7 +413,7 @@ function renderPicker() {
     for (const e of pictures.engines) out.push(option(ava(e.id), e.name, e.ready ? `${e.where}. ${e.note}` : `${e.where}. Не подключено`, engine === e.id, () => pick(e.id), '', !e.ready));
     return $('pickList').replaceChildren(...out);
   }
-  if (!q) { if ($('pickTabs').querySelector('.seg')?.dataset.active !== task) swapTabs($('pickTabs'), TASKS, task, (id) => { task = id; save('task', id); renderPicker(); $('pickList').scrollTop = 0; enter($('pickList')); }); }
+  if (!q) { if ($('pickTabs').querySelector('.seg')?.dataset.active !== task) swapTabs($('pickTabs'), PICK_TABS, task, (id) => { task = id; save('task', id); renderPicker(); $('pickList').scrollTop = 0; enter($('pickList')); }); }
   $('pickTabs').hidden = Boolean(q);
   const isOn = (id) => (mode === 'many' ? compare.includes(id) : model === id);
   const pick = (id) => {
@@ -393,21 +421,27 @@ function renderPicker() {
     else { compare = compare.includes(id) ? compare.filter((x) => x !== id) : [...compare, id].slice(0, 4); save('compare', compare); renderPicks(); }
     $('picker').close();
   };
-  const row = (f, t) => { const n = t === 'code' ? f.codeLevel : f.level; return option(famAva(f.key), famName(f), f.busy ? 'Сейчас занята' : (USES[t] || USES.best)[n], isOn(`family/${f.key}`), () => pick(`family/${f.key}`), n ? bars(n, 'Сила') : ''); };
+  const starred = (id, name, o) => el('div', { className: 'optrow' }, o, star(id, name));
+  const row = (f, t) => { const n = t === 'code' ? f.codeLevel : f.level; const id = `family/${f.key}`; return starred(id, famName(f), option(famAva(f.key), famName(f), f.busy ? 'Сейчас занята' : n ? (USES[t] || USES.best)[n] : [speedText(f.ms), f.sees && 'понимает фото'].filter(Boolean).join(', ').replace(/^./, (x) => x.toUpperCase()), isOn(id), () => pick(id), n ? bars(n, 'Сила') : '')); };
+  const any = (id) => { const f = id.startsWith('family/') && famOf(id.slice(7)); return f ? row(f, 'best') : starred(id, nameOf(id), option(signOf(id), nameOf(id), id.startsWith('family/') ? 'Сейчас недоступна' : provName(split(id)[0]), isOn(id), () => pick(id))); };
   if (q) out.push(...families.filter((f) => `${famName(f)} ${f.key}`.toLowerCase().includes(q)).slice(0, 30).map((f) => row(f, 'best')));
   else {
-    if (mode === 'one') out.push(option(ava('auto'), 'Авто', TASKS[task].auto, isOn(autoId(task)), () => pick(autoId(task))));
-    out.push(...ranked(task).slice(0, 7).map((f) => row(f, task)));
+    const t = task === 'fresh' ? 'best' : task;
+    if (mode === 'one') out.push(option(ava('auto'), 'Авто', TASKS[t].auto, isOn(autoId(t)), () => pick(autoId(t))));
+    if (fav.length) out.push(el('h3', { textContent: 'Избранное' }), ...fav.map(any));
+    const best = task === 'fresh' ? [] : ranked(task).filter((f) => !isFav(`family/${f.key}`)); const fresh = task !== 'fresh' ? [] : untested().filter((f) => !isFav(`family/${f.key}`));
+    if (best.length) out.push(el('h3', { textContent: task === 'fast' ? 'По скорости' : 'По силе' }), ...best.map((f) => row(f, task)));
+    if (fresh.length) out.push(el('h3', { textContent: 'Без независимых тестов' }), ...fresh.map((f) => row(f, 'best')));
     const local = families.filter((f) => f.local);
     out.push(el('h3', { textContent: 'Без интернета' }), ...local.map((f) => row(f, 'best')));
     if (!local.length) out.push(el('button', { type: 'button', className: 'opt', onclick: () => { $('picker').close(); hubTab = 'offline'; show('hub'); } }, ava('local'), el('span', { className: 'what' }, 'Установить модель без лимитов', el('small', { textContent: 'Работает на вашем компьютере' }))));
   }
   for (const p of providers.filter((x) => x.kind === 'own' && x.ready && !x.error)) {
     const list = p.models.filter((m) => !q || `${p.name} ${m}`.toLowerCase().includes(q)).slice(0, q ? 20 : 5);
-    if (list.length) out.push(el('h3', { textContent: `${p.name}, платно` }), ...list.map((m) => option(ava(p.id), pretty(m), '', isOn(`${p.id}/${m}`), () => pick(`${p.id}/${m}`))));
+    if (list.length) out.push(el('h3', { textContent: `${p.name}, платно` }), ...list.map((m) => starred(`${p.id}/${m}`, pretty(m), option(ava(p.id), pretty(m), '', isOn(`${p.id}/${m}`), () => pick(`${p.id}/${m}`)))));
   }
   if (q && !out.length) out.push(el('p', { textContent: 'Ничего не нашлось' }));
-  if (!q) out.push(el('button', { type: 'button', className: 'opt all', onclick: () => { $('picker').close(); modelTab = task; show('models'); } }, icon('rank'), el('span', { className: 'what', textContent: 'Все модели и их сила' })));
+  if (!q) out.push(el('button', { type: 'button', className: 'opt all', onclick: () => { $('picker').close(); modelTab = task === 'fresh' ? 'best' : task; show('models'); } }, icon('rank'), el('span', { className: 'what', textContent: 'Все модели и их сила' })));
   $('pickList').replaceChildren(...out.filter(Boolean));
 }
 $('pickOne').onclick = (e) => openPicker('one', e.currentTarget);

@@ -157,8 +157,13 @@ function noteSpeed(pid, model, ms) {
   silent.delete(id);
   learn(id, ms);
 }
+// Сервисы держат в списках и закрытые модели. Узнали о такой: три дня не показываем
+const dead = readJson('dead.json', {});
+const isDead = (id) => dead[id] > Date.now();
+const bury = (id) => { dead[id] = Date.now() + 3 * 864e5; writeJson('dead.json', dead); };
 function pauseAfter(p, model, e) {
   const one = `${p.id}/${model}`;
+  if ([403, 404].includes(e.status) && p.kind === 'free') bury(one);
   if (e.status === 401 && keys[p.id]?.key && !badKeys.has(p.id)) {
     badKeys.add(p.id);
     keys[p.id].bad = true;
@@ -288,6 +293,9 @@ function race(queue, body, firstTokenMs, gone, wait = AUTO_WAIT) {
     let last;
     let timer;
     const evicted = new Set();
+    // Если не достучались ни до кого, виноваты не модели, а связь: паузы за это снимаем
+    const lost = new Map(); let reached = false;
+    const offline = () => { if (reached) return 0; for (const one of lost.keys()) pauses.delete(one); return new Set(lost.values()).size; }; // сколько сервисов не ответило
     // Молчание короче десяти секунд ещё не приговор: просто запоминаем темп
     const lag = (p, model, since) => { const ms = Date.now() - since; if (ms >= Math.max(wait, Math.min(10_000, wait * 2.4))) tooSlow(p.id, model); learn(`${body.tools ? 'step:' : ''}${p.id}/${model}`, ms >= 10_000 ? 30_000 : ms + 2500); };
     const next = () => {
@@ -301,7 +309,7 @@ function race(queue, body, firstTokenMs, gone, wait = AUTO_WAIT) {
       }
       while (i < queue.length && queue.length > 1 && pauseOf(queue[i][0].id, queue[i][1])) i++;
       if (i >= queue.length) {
-        if (!live.size) { done = true; resolve({ skipped, last }); }
+        if (!live.size) { done = true; resolve({ skipped, last, net: offline() }); }
         return;
       }
       const [p, model] = queue[i++];
@@ -314,6 +322,8 @@ function race(queue, body, firstTokenMs, gone, wait = AUTO_WAIT) {
         if (done) return;
         done = true;
         trace('первым', `${p.id}/${model}`, Date.now() - began);
+        if (p.kind !== 'local') reached = true;
+        offline(); // ответила модель на компьютере, а до сети не достучались
         clearTimeout(timer);
         live.delete(ctrl);
         if (body.stream) noteSpeed(p.id, model, Date.now() - began);
@@ -330,6 +340,7 @@ function race(queue, body, firstTokenMs, gone, wait = AUTO_WAIT) {
         if (done) return;
         trace('отказ', `${p.id}/${model}`, Date.now() - began, e.status || e.name, e.message.slice(0, 140));
         pauseAfter(p, model, e);
+        if (e.status) reached = true; else if (p.kind !== 'local' && e.name !== 'AbortError') lost.set(`${p.id}/${model}`, p.id);
         if (e.name === 'AbortError') learn(`${body.tools ? 'step:' : ''}${p.id}/${model}`, 30_000);
         skipped.push(p.id);
         last = [p, e];
@@ -341,6 +352,7 @@ function race(queue, body, firstTokenMs, gone, wait = AUTO_WAIT) {
       done = true;
       clearTimeout(timer);
       for (const c of started) c.abort();
+      offline();
       resolve({ skipped });
     }, { once: true });
     next();
@@ -359,11 +371,13 @@ async function families() {
       if (/^(free|openai|toolcall|gemini-flash|gemini-flash-lite|glm|flint|gemini-omni.*)$/.test(key)) continue; // это не модели, а переадресации
       const f = map.get(key) || map.set(key, { key, ...describe(key, scoreMap), local: true, sources: [] }).get(key);
       const id = `${p.id}/${model}`;
+      if (isDead(id)) continue;
       f.local &&= p.kind === 'local';
       f.sources.push({ id, provider: p.id, ms: speeds[id] || 0, paused: Boolean(pauseOf(p.id, model)) || isSpent(p, model) });
     }
   }));
   for (const f of map.values()) {
+    if (!f.sources.length) { map.delete(f.key); continue; }
     f.sources.sort((a, b) => a.paused - b.paused || WEAK_SOURCES.includes(a.provider) - WEAK_SOURCES.includes(b.provider) || (a.ms || 1500) - (b.ms || 1500));
     const known = f.sources.filter((s) => s.ms && !s.paused);
     const steps = f.sources.map((s) => speeds[`step:${s.id}`]).filter(Boolean);
@@ -473,12 +487,25 @@ async function readAnswer(out, onText = () => {}, onThink = () => {}, onTool = (
 }
 
 // Один ход разговора. Если все заняты ненадолго, ждём и пробуем снова, а не сдаёмся
+// Многие маленькие и новые модели не умеют вызывать инструменты. Выбрали такую сами: просто разговариваем
+const noTools = new Set();
+const plainTalk = (messages) => messages.filter((m) => m.content || m.role !== 'assistant').map((m, i) => {
+  if (m.role === 'tool') return { role: 'user', content: `(Result of an earlier step)\n${m.content}` };
+  const { tool_calls, ...rest } = m;
+  return i === 0 && m.role === 'system' ? { ...rest, content: `${m.content}\n\nIn this chat you have no tools at all. Never mention or imitate tool calls, answer with plain text from your own knowledge.` } : rest;
+});
 async function think({ messages, retry, small, onNote = () => {}, tools = [], model = 'auto', need = '', prefer = '', avoid = '', chat: chatId = '', kind = 'chat', signal, onText, onThink, onTool, onReset = () => {}, onWait = () => {} }) {
   const id = ([p, m]) => `${p.id}/${m}`;
-  let last;
+  let last; let nets = 0;
+  const own = !/^auto/.test(model);
+  const bare = () => { tools = []; messages = plainTalk(messages); const r = retry; const s = small; retry = r && (() => plainTalk(r())); small = s && (() => plainTalk(s())); };
+  if (own && noTools.has(model)) bare();
   for (let attempt = 0; attempt < 5; attempt++) {
+    let net = 0;
     const all = await pick(model, { image: seesImage(messages), need, tools: tools.length > 0 });
     let queue = all.filter(isFree);
+    // Человек сам выбрал модель: один раз пробуем, даже если она недавно ошиблась
+    if (own && !attempt && !queue.length) queue = all.filter(([p, m]) => !isSpent(p, m)).sort((x, y) => pauseOf(x[0].id, x[1]).until - pauseOf(y[0].id, y[1]).until).slice(0, 1);
     // Удачную модель держим до конца работы: она уже в курсе дела
     if (prefer) queue = [...queue.filter((q) => id(q) === prefer), ...queue.filter((q) => id(q) !== prefer)];
     // Проверять должна другая модель, иначе она повторит свою же ошибку
@@ -491,7 +518,7 @@ async function think({ messages, retry, small, onNote = () => {}, tools = [], mo
         const loaded = await fetch('http://127.0.0.1:11434/api/ps', { signal: AbortSignal.timeout(1500) }).then((r) => r.json()).then((j) => j.models?.some((m) => m.name === queue[0][1])).catch(() => true);
         if (!loaded) onNote('Загружаем модель в память. В первый раз это занимает до двух минут, дальше быстро');
       }
-      const { out, p, model: name, last: failed } = await race(queue, { messages, stream: true, ...(tools.length && { tools, tool_choice: 'auto' }) }, 60_000, signal, need === 'screen' ? 3500 : AUTO_WAIT);
+      const { out, p, model: name, last: failed, net: down } = await race(queue, { messages, stream: true, ...(tools.length && { tools, tool_choice: 'auto' }) }, 60_000, signal, need === 'screen' ? 3500 : AUTO_WAIT);
       if (signal.aborted) throw new Error('Остановлено');
       if (out) {
         let got;
@@ -506,9 +533,20 @@ async function think({ messages, retry, small, onNote = () => {}, tools = [], mo
         if (tools.length) learn(`step:${id([p, name])}`, ms / Math.max(1, tokens.out / 350));
         return { message: got.message, via: id([p, name]), ms, tokens };
       }
-      last = failed;
+      last = failed; net = down || 0;
+      if (own && tools.length && [400, 404, 422, 500].includes(last?.[1]?.status) && /tool|function.?call/i.test(last[1].message)) { noTools.add(model); for (const [p, m] of all) pauses.delete(id([p, m])); bare(); continue; }
       if (retry && [400, 413].includes(last?.[1]?.status)) { messages = retry(); retry = null; continue; }
     }
+    if (net || !all.length) {
+      if (++nets > 45) throw new Error('Нет связи с интернетом. Проверьте подключение и нажмите «Повторить».');
+      onWait(2, all.length ? net : 2);
+      await new Promise((ok) => { const t = setTimeout(ok, 2000); signal.addEventListener('abort', () => { clearTimeout(t); ok(); }, { once: true }); });
+      if (signal.aborted) throw new Error('Остановлено');
+      attempt--;
+      continue;
+    }
+    // Выбранная вручную модель закрыта или запрос ей не подходит: ждать нечего
+    if (own && [400, 401, 402, 403, 404, 422].includes(last?.[1]?.status)) break;
     const soon = Math.min(...all.map(([p, m]) => (isSpent(p, m) ? Infinity : pauseOf(p.id, m)?.until ?? Date.now() + 5000)));
     const seconds = Math.ceil((soon - Date.now()) / 1000);
     if (attempt === 4 || !(seconds <= 90)) break;
@@ -516,7 +554,6 @@ async function think({ messages, retry, small, onNote = () => {}, tools = [], mo
     await new Promise((ok) => { const t = setTimeout(ok, Math.max(2, seconds) * 1000); signal.addEventListener('abort', () => { clearTimeout(t); ok(); }, { once: true }); });
     if (signal.aborted) throw new Error('Остановлено');
   }
-  const own = !/^auto/.test(model);
   throw new Error(`${own ? 'Выбранная модель сейчас не отвечает. Переключитесь на «Авто» или подождите.' : 'Все подключённые модели сейчас заняты. Подождите пару минут или добавьте ещё один бесплатный ключ в «Настройках».'}${last ? ` Последней отказала ${last[0].name}: ${explain(last[1])}` : ''}`);
 }
 
@@ -849,7 +886,29 @@ async function scout() {
   writeJson('scout.json', seen);
 }
 
+// Модели без тестов раз в неделю тихо спрашиваем по одной, чтобы в списке остались только живые
+async function sift() {
+  const seen = readJson('sift.json', {});
+  const list = (await families()).filter((f) => !f.local && !f.mind).flatMap((f) => f.sources).filter((x) => !(Date.now() - seen[x.id] < 7 * 864e5));
+  const turn = {}; // чередуем сервисы, чтобы ни одному не досталось подряд
+  for (const x of list) x.turn = turn[x.provider] = (turn[x.provider] || 0) + 1;
+  for (const x of list.sort((a, b) => a.turn - b.turn)) {
+    const p = byId.get(x.provider); const model = x.id.slice(p.id.length + 1);
+    if (pauseOf(p.id, model) || isSpent(p, model)) continue;
+    const ctrl = new AbortController(); const began = Date.now();
+    countRequest(p.id, model);
+    try { await callUpstream(p, model, { stream: true, messages: [{ role: 'user', content: 'Reply with one word: ok' }] }, 12_000, ctrl.signal); noteSpeed(p.id, model, Date.now() - began); seen[x.id] = began; } catch (e) {
+      if (!e.status) { if (e.name !== 'AbortError') return; } else { if ([400, 403, 404, 410, 422].includes(e.status)) bury(x.id); if (e.status !== 429) seen[x.id] = began; pauseAfter(p, model, e); }
+      trace('отсев', x.id, e.status || e.name);
+    }
+    ctrl.abort();
+    writeJson('sift.json', seen);
+    await new Promise((ok) => { setTimeout(ok, 1500).unref(); });
+  }
+}
+
 export function warmUp() {
+  setTimeout(() => sift().catch(() => {}), 20_000).unref();
   setTimeout(() => scout().catch(() => {}), 1200);
   setTimeout(() => chats.start(), 5000);
   phone.start();

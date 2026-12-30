@@ -469,7 +469,7 @@ export function createChats({ dataDir, readJson, writeJson, think, images, makeS
           r = await think({ messages: pack(c), retry: () => pack(c, ROOM / 3), small: () => pack(c, 16_000), onNote: (text) => { if (note) change(c, note, { text }); else note = add(c, { type: 'note', text }); }, tools, model: c.model === 'auto' && (c.effort === 'fast' || c.voice) ? 'auto/fast' : c.model, need: c.use.screen || c.use.browser ? 'screen' : c.use.files ? 'agent' : '', prefer: c.via, chat: c.id, kind: i ? 'step' : 'chat', signal, onText: speak('text'), onThink: speak('think'),
             onReset: () => { if (live) { drop(c, live); live = null; } if (draft) { drop(c, draft); draft = null; } },
             onTool: (name, size) => { if (size < 400) return; if (!draft) draft = add(c, { type: 'draft', tool: name, size }); else if (size - draft.size > 250) change(c, draft, { size }); },
-            onWait: (s) => { const text = `Бесплатные лимиты на паузе. Продолжу через ${s} с`; if (note) change(c, note, { text }); else note = add(c, { type: 'note', text }); } });
+            onWait: (s, net) => { const text = net > 1 ? 'Нет связи с интернетом. Пробую снова' : net ? 'Сервис не отвечает. Пробую снова' : `Бесплатные лимиты на паузе. Продолжу через ${s} с`; if (note?.text === text) return; if (note) change(c, note, { text }); else note = add(c, { type: 'note', text }); } });
         } finally { if (draft) drop(c, draft); if (note) drop(c, note); if (live) { live.live = false; if (signal.aborted) change(c, live, {}); } }
         if (signal.aborted) throw stopped();
         const calls = r.message.tool_calls || [];

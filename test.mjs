@@ -112,3 +112,28 @@ test('ключ удаляется с диска', async () => {
   await realFetch(`${base}/api/keys/groq`, { method: 'DELETE' });
   assert.doesNotMatch(fs.readFileSync(path.join(dir, 'keys.json'), 'utf8'), /good-key/);
 });
+test('обрыв связи: модели не наказываются паузой, ответ приходит сам, как только сеть вернулась', async () => {
+  const before = rules; const down = () => { throw new TypeError('fetch failed'); };
+  rules = new Proxy({}, { get: () => down });
+  const call = async (u, body) => (await realFetch(`${base}${u}`, body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {})).json();
+  const { chat } = await call('/api/send', { text: 'алло', voice: true, model: 'auto' });
+  await new Promise((r) => setTimeout(r, 700));
+  const wait = await call(`/api/chats/${chat}`);
+  assert.equal(wait.log.at(-1).type, 'note'); assert.match(wait.log.at(-1).text, /Пробую снова/);
+  rules = new Proxy({}, { get: () => () => sse('снова тут') });
+  const t = Date.now(); let c;
+  do { await new Promise((r) => setTimeout(r, 100)); c = await call(`/api/chats/${chat}`); } while (c.status !== 'idle' && Date.now() - t < 6000);
+  rules = before;
+  assert.equal(c.log.at(-1).text, 'снова тут'); assert.ok(Date.now() - t < 4000);
+});
+test('модель без инструментов: выбранная вручную всё равно отвечает, без лишнего ожидания', async () => {
+  const before = rules; const sent = [];
+  rules = new Proxy({}, { get: () => (opt) => { const b = JSON.parse(opt.body); sent.push(b); return b.tools ? Response.json({ error: { message: 'tool use is not supported by the provided model' } }, { status: 400 }) : sse('привет'); } });
+  const call = async (u, body) => (await realFetch(`${base}${u}`, body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {})).json();
+  const { chat } = await call('/api/send', { text: 'скажи привет', model: 'kilo/kilo-auto/free' });
+  const t = Date.now(); let c;
+  do { await new Promise((r) => setTimeout(r, 50)); c = await call(`/api/chats/${chat}`); } while (c.status !== 'idle' && Date.now() - t < 5000);
+  rules = before;
+  assert.equal(c.log.at(-1).text, 'привет'); assert.ok(Date.now() - t < 1500);
+  assert.deepEqual(sent.map((b) => Boolean(b.tools)), [true, false]); assert.match(sent[1].messages[0].content, /no tools at all/);
+});
