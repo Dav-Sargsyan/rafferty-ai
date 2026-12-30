@@ -599,6 +599,8 @@ function renderModels() {
   $('modelList').replaceChildren(...body.flat().filter(Boolean));
 }
 
+$('tip').onclick = () => show('hub');
+
 // ---------- выбор модели ----------
 let mode = 'one';
 function setModel(m) { model = m; save('model', m); renderPicks(); }
@@ -826,6 +828,7 @@ async function refresh() {
   renderHub();
   renderModels();
   renderGallery();
+  $('tip').hidden = providers.some((p) => p.kind === 'free' && p.keyHint);
   if (first) { first = false; if (!busy) renderThread(); }
 }
 const wideScreen = () => matchMedia('(min-width: 761px)').matches;

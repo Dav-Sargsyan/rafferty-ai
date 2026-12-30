@@ -9,6 +9,10 @@
 .hello h1 { font: 500 30px/1.25 var(--head); margin: 0; text-wrap: balance; letter-spacing: -.01em; }
 .view.home .hello { display: grid; justify-items: center; gap: 18px; }
 
+.tip { display: none; margin: 22px auto 0; max-width: 480px; border: 0; background: none; color: var(--soft); font-size: 14px; line-height: 1.45; text-align: center; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 4px; }
+.tip:hover { color: var(--ink); }
+.view.home .tip { display: block; }
+
 /* Меню моделей */
 .menu { width: 420px; }
 .opt .what { flex: 1; min-width: 0; overflow-wrap: anywhere; }
