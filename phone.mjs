@@ -26,11 +26,18 @@ export function createPhone({ readJson, writeJson, handler, port = 4300, address
       const key = url.searchParams.get('k');
       if (key !== null) {
         if (!same(key, conf.token)) return no(403, 'Ссылка устарела. Отсканируйте новый код в настройках Rafferty AI на компьютере.');
-        res.writeHead(302, { location: '/', 'set-cookie': `rafferty=${conf.token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000`, 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' });
-        return res.end();
+        // Ссылку открывает камера, для браузера это чужой переход. Поэтому без мгновенной переадресации:
+        // сначала своя страница, и уже она открывает программу. Чужие запросы отсекает проверка origin ниже
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'set-cookie': `rafferty=${conf.token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=31536000`, 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' });
+        return res.end('<!DOCTYPE html><meta name="viewport" content="width=device-width"><meta http-equiv="refresh" content="1;url=/"><body style="background:#212121"><script>location.replace("/")</script>');
       }
       if (!same(/(?:^|;\s*)rafferty=([\w-]+)/.exec(req.headers.cookie || '')?.[1] || '', conf.token)) return no(401, 'Отсканируйте код в настройках Rafferty AI на компьютере.');
       if (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`) return no(403, 'Чужой запрос');
+      if (url.pathname === '/phone.webmanifest') {
+        // У ярлыка на главном экране своё хранилище, поэтому он каждый раз входит по ключу
+        res.writeHead(200, { 'content-type': 'application/manifest+json', 'cache-control': 'no-store' });
+        return res.end(JSON.stringify({ name: 'Rafferty AI', short_name: 'Rafferty', start_url: `/?k=${conf.token}`, scope: '/', display: 'standalone', background_color: '#212121', theme_color: '#212121', icons: [{ src: '/icon.svg', sizes: 'any', type: 'image/svg+xml' }] }));
+      }
       if (CLOSED(req.method, url.pathname)) { res.writeHead(403, { 'content-type': 'application/json; charset=utf-8' }); return res.end(JSON.stringify({ error: { message: 'Это меняется только на компьютере' } })); }
       req.phone = true;
       handler(req, res);

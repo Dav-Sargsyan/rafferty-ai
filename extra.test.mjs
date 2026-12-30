@@ -110,11 +110,13 @@ test('телефон: без кода не пускает, ключи закры
   const get = (p, headers = {}, method = 'GET') => new Promise((ok, no) => http.request({ host: '127.0.0.1', port: base.port, path: p, method, headers }, (r) => { r.resume(); ok(r); }).on('error', no).end());
   assert.equal((await get('/')).statusCode, 401);
   assert.equal((await get('/?k=wrong')).statusCode, 403);
-  const enter = await get(base.pathname + base.search); assert.equal(enter.statusCode, 302);
-  const set = enter.headers['set-cookie'][0]; assert.match(set, /HttpOnly; SameSite=Strict/); const cookie = set.split(';')[0];
+  const enter = await get(base.pathname + base.search); assert.equal(enter.statusCode, 200); // переадресация теряла вход при открытии из камеры
+  const set = enter.headers['set-cookie'][0]; assert.match(set, /HttpOnly; SameSite=Lax/); const cookie = set.split(';')[0];
   assert.equal((await get('/api/chats', { cookie })).statusCode, 200);
   assert.equal((await get('/api/offline', { cookie })).statusCode, 200);
   for (const [m, p] of [['PUT', '/api/keys/groq'], ['POST', '/api/offline/place'], ['GET', '/api/phone'], ['POST', '/api/import']]) assert.equal((await get(p, { cookie }, m)).statusCode, 403, p);
+  assert.equal((await get('/phone.webmanifest', { cookie })).statusCode, 200); assert.equal((await get('/phone.webmanifest')).statusCode, 401);
+  assert.equal((await get('/api/send', { cookie, origin: 'http://evil.com' }, 'POST')).statusCode, 403);
   assert.equal((await get('/', { cookie, host: 'evil.com' })).statusCode, 403);
   assert.equal((await get('/', { cookie, origin: 'http://evil.com' })).statusCode, 403);
   assert.equal(hits.length, 2); assert.ok(hits.every((x) => x[1]));

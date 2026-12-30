@@ -7,6 +7,7 @@ const QUICK = new URLSearchParams(location.search).has('quick');
 const PHONE = !/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
 document.body.classList.toggle('quick', QUICK);
 document.body.classList.toggle('phone', PHONE);
+if (PHONE) document.head.append(Object.assign(document.createElement('link'), { rel: 'manifest', href: '/phone.webmanifest', crossOrigin: 'use-credentials' }));
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => {
