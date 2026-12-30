@@ -77,7 +77,7 @@ async function pdf(buf) {
   }
   const count = doc.numPages;
   await task.destroy();
-  if (pages.join('').replace(/\s/g, '').length < 20) throw new Error('В этом PDF нет текста, только изображения. Приложите нужную страницу как фото');
+  if (pages.join('').replace(/\s/g, '').length < 20) throw Object.assign(new Error('В этом PDF нет текста, только изображения'), { scan: true });
   return pages.map((t, i) => `[Страница ${i + 1} из ${count}]\n${t}`).join('\n\n');
 }
 export async function readDoc(name, buf) {

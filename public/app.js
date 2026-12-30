@@ -1,5 +1,12 @@
 import { markdown } from './md.js';
 import { createChat } from './chat.js';
+import { createVoice } from './voice.js';
+import { createPlans } from './plans.js';
+
+const QUICK = new URLSearchParams(location.search).has('quick');
+const PHONE = !/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
+document.body.classList.toggle('quick', QUICK);
+document.body.classList.toggle('phone', PHONE);
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => {
@@ -9,6 +16,7 @@ const el = (tag, props = {}, ...kids) => {
   return n;
 };
 const ICONS = {
+  clock: '<circle cx="12" cy="12" r="8.500"/><path d="M12 7.500V12l3 2"/>', film: '<rect x="3" y="5" width="13" height="14" rx="3"/><path d="m16 10.500 5-3v9l-5-3"/>', wave: '<path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 10.500v3"/>', phone: '<rect x="6.500" y="2.500" width="11" height="19" rx="3"/><path d="M11 18.500h2"/>', play: '<path d="M8 5.500v13l10.500-6.500z" fill="currentColor"/>', mute: '<path d="M4 9.500v5h3.500L12 18.500v-13L7.500 9.500z"/><path d="m16 10 4 4M20 10l-4 4"/>', gem: '<path d="M7 4.500h10l4 5.500-9 10L3 10z"/><path d="M3 10h18M9 10l3 10 3-10-2-5.500"/>', doc: '<path d="M7 3h6.500L19 8.500V19a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M8.500 12h7M8.500 16h5"/>',
   panel: '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/>',
   edit: '<path d="M12 4H7a3 3 0 0 0-3 3v10a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-5"/><path d="M18.4 3.6a1.9 1.9 0 0 1 2.7 2.7L13 14.4 9.5 15l.6-3.5z"/>',
   image: '<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m4 17 4.5-4 3.5 3 3.5-4 5 5"/>',
@@ -127,7 +135,7 @@ document.addEventListener('click', (e) => {
 const seconds = (ms) => (ms < 90_000 ? `${(ms / 1000).toLocaleString('ru', { maximumFractionDigits: 1 })} с` : `${Math.round(ms / 60_000)} мин`);
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 // Плавно перетекает из одного вида в другой: поле ввода съезжает вниз, экраны сменяются
-const morph = (fn) => { if (!document.startViewTransition || calm.matches || document.hidden) return fn(); document.startViewTransition(fn); };
+const morph = (fn) => { if (QUICK || !document.startViewTransition || calm.matches || document.hidden) return fn(); document.startViewTransition(fn); };
 const enter = (n) => { n.classList.remove('enter'); void n.offsetWidth; n.classList.add('enter'); clearTimeout(n.enterTimer); n.enterTimer = setTimeout(() => n.classList.remove('enter'), 1100); };
 // Только что пришедшие слова мягко проявляются. Помним, когда пришёл каждый кусок
 function glow(box, n, i) {
@@ -247,6 +255,7 @@ const IDEAS = [
   ['search', 'Найти', () => put('Найди в интернете ')],
   ['brush', 'Нарисовать', () => { chat.draw(true); $('chatInput').focus(); }],
   ['code', 'Сайт или игра', () => put('Сделай и покажи ')],
+  ['doc', 'Документ', () => put('Сделай документ Word: ')],
   ['screen', 'На компьютере', () => put('Сделай на моём компьютере: ')],
 ];
 function put(text) { chat.draw(false); $('chatInput').value = text; grow($('chatInput')); $('chatInput').focus(); }
@@ -432,13 +441,19 @@ $('cmpForm').onsubmit = async (e) => {
 };
 
 // ---------- картинки ----------
+let gallerySig = '';
 function renderGallery() {
-  $('gallery').replaceChildren(el('h1', { textContent: 'Картинки' }), el('p', { textContent: 'Всё, что вы нарисовали. Файлы лежат на этом компьютере в папке data/images.' }),
+  const sig = JSON.stringify([pictures.items, pictures.videos]);
+  if (sig === gallerySig) return; // иначе фоновое обновление оборвёт просмотр видео
+  gallerySig = sig;
+  $('gallery').replaceChildren(el('h1', { textContent: 'Картинки и видео' }), el('p', { textContent: 'Всё, что вы создали. Файлы лежат на этом компьютере.' }),
+    pictures.videos?.length ? el('div', { className: 'shots films' }, pictures.videos.map((x) => el('figure', { className: 'shot' }, chat.film(x),
+      el('div', { className: 'over' }, iconBtn('trash', 'Удалить', () => confirmBox('Удалить видео?', 'Файл удалится с компьютера навсегда.', 'Удалить', async () => { await api(`/api/videos/${x.id}`, 'DELETE'); await refresh(); })))))) : '',
     pictures.items.length ? el('div', { className: 'shots' }, pictures.items.map((x) => el('figure', { className: 'shot' },
       el('img', { src: `/images/${x.file}`, alt: x.prompt, title: x.prompt, loading: 'lazy', onclick: () => zoom(`/images/${x.file}`, x.prompt) }),
       el('div', { className: 'over' }, el('a', { className: 'icon', href: `/images/${x.file}`, download: x.file, ariaLabel: 'Скачать' }, icon('save')),
         iconBtn('trash', 'Удалить', () => confirmBox('Удалить картинку?', 'Файл удалится с компьютера навсегда.', 'Удалить', async () => { await api(`/api/images/${x.id}`, 'DELETE'); await refresh(); }))))))
-      : el('div', { className: 'none' }, 'Здесь появятся ваши картинки', el('br'), btn('Нарисовать первую', () => { chat.open(null); chat.draw(true); })));
+      : pictures.videos?.length ? '' : el('div', { className: 'none' }, 'Здесь появятся ваши картинки и видео', el('br'), btn('Нарисовать первую', () => { chat.open(null); chat.draw(true); })));
 }
 
 // ---------- подключения ----------
@@ -519,7 +534,7 @@ function offlineSection() {
   return out;
 }
 let hubTab = 'services';
-const HUB_TABS = { services: { title: 'Сервисы', icon: 'plug' }, offline: { title: 'Без интернета', icon: 'offline' }, memory: { title: 'Память', icon: 'mark' }, about: { title: 'Программа', icon: 'gear' } };
+const HUB_TABS = { services: { title: 'Сервисы', icon: 'plug' }, offline: { title: 'Без интернета', icon: 'offline' }, phone: { title: 'Телефон', icon: 'phone' }, memory: { title: 'Память', icon: 'mark' }, about: { title: 'Программа', icon: 'gear' } };
 function renderHub() {
   if (['pullName', 'memoryName'].includes(document.activeElement?.id) && $('hub').firstChild) return;
   const page = $('hub');
@@ -533,9 +548,13 @@ function renderHub() {
       el('h2', { textContent: 'Перенос ключей' }), el('p', { textContent: 'Если ключи уже добавлены в другой копии Rafferty AI, выберите её файл data/keys.json.' }), btn('Выбрать файл с ключами', importKeys)],
     offline: offlineSection,
     memory: () => [el('p', { className: 'src-note first', textContent: 'Это Rafferty AI помнит во всех новых чатах. Скажите в чате «запомни…» или добавьте здесь.' }), el('div', { id: 'memory' })],
-    about: () => [window.desktop && el('div', { className: 'list', id: 'about' }), el('h2', { textContent: 'Для других программ' }), el('p', {}, 'Подходят все, кто умеет работать с OpenAI API. Адрес ', el('b', { textContent: `${location.origin}/v1` }), ', модель ', el('b', { textContent: 'auto' }), ', ключ любой.')],
+    phone: () => [el('div', { id: 'phoneBox' })],
+    about: () => [window.desktop && el('div', { className: 'list', id: 'about' }), window.desktop && el('h2', { textContent: 'Работа в фоне' }), window.desktop && el('div', { className: 'list', id: 'appBox' }), el('h2', { textContent: 'Для других программ' }), el('p', {}, 'Подходят все, кто умеет работать с OpenAI API. Адрес ', el('b', { textContent: `${location.origin}/v1` }), ', модель ', el('b', { textContent: 'auto' }), ', ключ любой.')],
   }[hubTab]();
+  if (hubTab === 'phone' && $('phoneBox')) return;
   $('hubBody').replaceChildren(...body.flat().filter(Boolean));
+  if (hubTab === 'phone') tryDo(() => plans.phone($('phoneBox')));
+  if ($('appBox')) tryDo(() => plans.app($('appBox')));
   if (hubTab === 'about') renderAbout();
   if (hubTab === 'memory') renderMemory();
 }
@@ -629,7 +648,7 @@ if (window.desktop) { window.desktop.onUpdate(showUpdate); window.desktop.update
 
 async function refresh() {
   try { [providers, offline, pictures, families] = await Promise.all([api('/api/state'), api('/api/offline'), api('/api/images'), api('/api/families')]); } catch { return; }
-  $('mic').hidden = !(offline.installed.voice || providers.some((p) => p.id === 'groq' && p.ready && !p.error));
+  $('mic').hidden = $('talk').hidden = PHONE || !(offline.installed.voice || providers.some((p) => p.id === 'groq' && p.ready && !p.error));
   renderPicks();
   if (view === 'hub') renderHub();
   renderModels();
@@ -643,7 +662,11 @@ const chat = createChat({
   $, el, icon, iconBtn, btn, api, toast, tryDo, openBox, closeBox, confirmBox, zoom, copyText, load, save, morph, enter, patchMd, markdown, throttled, seconds, setSend, ava, viaName, provName, split, greet,
   grow: (t) => grow(t), wide: () => wideScreen(), show: (n) => show(n), view: () => view,
   picks: { model: () => model, setModel, engine: () => engine, render: () => renderPicks() },
+  canVideo: () => pictures.canVideo, connectVideo: () => { const p = providers.find((x) => x.id === 'agnes'); if (p) connectBox(p); }, plansChanged: () => tryDo(plans.load), quick: QUICK,
 });
+const voice = createVoice({ el, icon, iconBtn, btn, toast, toWav: chat.toWav, chat });
+const plans = createPlans({ $, el, icon, iconBtn, btn, api, toast, tryDo, openBox, closeBox, confirmBox, menu: chat.menu, chat, enter });
+$('talk').onclick = () => { if (view !== 'chat') show('chat'); voice.open(); };
 function show(name) {
   const changed = view !== name;
   view = name;
@@ -651,8 +674,9 @@ function show(name) {
   if (name === 'models' && changed) { showAll = false; $('modelTabs')?.replaceChildren(); renderModels(); }
   if (name === 'hub') { $('hubTabs')?.replaceChildren(); renderHub(); }
   if (name === 'limits') renderLimits();
+  if (name === 'plans') plans.show();
   if (name !== 'chat') chat.closePage();
-  for (const v of ['chat', 'compare', 'images', 'models', 'limits', 'hub']) $(`view-${v}`).hidden = v !== name;
+  for (const v of ['chat', 'compare', 'images', 'plans', 'models', 'limits', 'hub']) $(`view-${v}`).hidden = v !== name;
   for (const b of document.querySelectorAll('[data-view]')) b.classList.toggle('on', b.dataset.view === name);
   if (name === 'chat') chat.renderHead(); else { $('title').replaceChildren(); $('chatMenu').hidden = true; }
   chat.renderSide();
@@ -668,7 +692,7 @@ const THEMES = { auto: ['auto', 'Тема как в системе'], light: ['s
 function setTheme(t) {
   save('theme', t);
   document.documentElement.dataset.theme = t;
-  window.desktop?.theme(t);
+  if (!QUICK) window.desktop?.theme(t);
   $('theme').replaceChildren(icon(THEMES[t][0]), THEMES[t][1]);
 }
 $('theme').onclick = () => { const k = Object.keys(THEMES); setTheme(k[(k.indexOf(load('theme', 'auto')) + 1) % k.length]); };
@@ -680,8 +704,28 @@ for (const [input, form, isBusy] of [['cmpInput', 'cmpForm', () => cmpBusy]]) {
 }
 
 if (window.desktop) document.body.classList.add('app');
+window.desktop?.onOpenChat((id) => (id === 'plans' ? show('plans') : chat.open(id)));
+// Быстрое окно: высота следует за содержимым, скопированный текст предлагаем, но сами не отправляем
+if (QUICK) {
+  let used = 0; let last = '';
+  const fit = () => window.desktop?.quickSize(chat.id ? 620 : document.querySelector('.dock').offsetHeight + 32);
+  new ResizeObserver(fit).observe(document.querySelector('.dock'));
+  new MutationObserver(fit).observe($('view-chat'), { attributes: true, attributeFilter: ['class'] });
+  window.desktop?.onQuick((text) => {
+    if (Date.now() - used > 300_000 && chat.id) chat.open(null);
+    used = Date.now();
+    const t = text.trim();
+    $('clipLine').hidden = !t || t === last;
+    $('clipLine').replaceChildren(icon('copy'), el('span', { textContent: `Спросить о скопированном: ${t.replace(/\s+/g, ' ').slice(0, 120)}` }));
+    $('clipLine').onclick = () => { last = t; $('clipLine').hidden = true; chat.quote(t); };
+    enter(document.querySelector('main')); $('chatInput').focus(); fit();
+  });
+  $('quickNew').onclick = () => { chat.open(null); $('chatInput').focus(); };
+  $('quickOpen').onclick = () => window.desktop?.quickOpen(chat.id || '');
+  addEventListener('keydown', (e) => { if (e.key === 'Escape' && !document.querySelector('dialog[open]')) window.desktop?.quickHide(); });
+}
 setTheme(load('theme', 'auto'));
-panel(wideScreen() && load('panel', true));
+if (QUICK) document.body.classList.add('closed'); else panel(wideScreen() && load('panel', true));
 setSend($('cmpSend'), false);
 greet();
 renderPicks();

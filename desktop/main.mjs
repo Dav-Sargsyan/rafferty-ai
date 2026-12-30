@@ -1,9 +1,10 @@
 // Окно приложения Rafferty AI
-import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeTheme, net, Notification, safeStorage, screen, session, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, Menu, nativeTheme, net, Notification, safeStorage, screen, session, shell, Tray } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { createUpdater } from './updater.mjs';
+import { createBrowser } from './browser.mjs';
 
 const HERE = import.meta.dirname;
 app.setName('Rafferty AI');
@@ -16,10 +17,18 @@ let overlay;
 let chats;
 let finish = () => {};
 let updater;
+let tray;
+let quick;
+let surf;
+let quitting = false; // закрытие окна прячет программу к часам, а это настоящий выход
+const HOTKEY = 'Control+Shift+Space';
+const prefs = { tray: true, hotkey: true, autostart: false, told: false };
+const prefsFile = () => path.join(app.getPath('userData'), 'desktop.json');
+const keep = () => { fs.mkdirSync(app.getPath('userData'), { recursive: true }); fs.writeFileSync(prefsFile(), JSON.stringify(prefs)); };
 let leaving = false; // Windows выключается: установку не начинаем
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
-  app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); } });
+  app.on('second-instance', () => { front(); });
   app.whenReady().then(start).catch((e) => { dialog.showErrorBox('Rafferty AI не запустилась', e.stack || String(e)); app.exit(1); });
 }
 
@@ -29,6 +38,10 @@ async function start() {
   process.env.DATA_DIR = path.join(home, 'data');
   process.env.OFFLINE_DIR = path.join(home, 'offline');
   if (safeStorage.isEncryptionAvailable()) globalThis.raffertySecrets = { on: (s) => safeStorage.encryptString(s).toString('base64'), off: (s) => safeStorage.decryptString(Buffer.from(s, 'base64')) };
+  try { Object.assign(prefs, JSON.parse(fs.readFileSync(prefsFile(), 'utf8'))); } catch { /* первый запуск */ }
+  surf = createBrowser({ icon: path.join(HERE, 'icon.ico') });
+  globalThis.raffertyBrowser = surf;
+  globalThis.raffertyPrint = print;
   const core = await import('./server.mjs');
   chats = core.chats;
   finish = core.finish;
@@ -48,8 +61,14 @@ async function start() {
   });
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:\/\//.test(url) && !ours(url)) shell.openExternal(url); return { action: 'deny' }; });
   win.webContents.on('will-navigate', (e, url) => { if (!ours(url)) e.preventDefault(); });
-  win.once('ready-to-show', () => win.show());
-  win.on('closed', () => { if (overlay && !overlay.isDestroyed()) overlay.destroy(); app.quit(); });
+  win.once('ready-to-show', () => { if (!process.argv.includes('--hidden')) win.show(); });
+  win.on('close', (e) => {
+    if (quitting || !prefs.tray || !tray) return;
+    e.preventDefault();
+    win.hide();
+    if (!prefs.told && Notification.isSupported()) { prefs.told = true; keep(); new Notification({ title: 'Rafferty AI осталась у часов', body: 'Дела по расписанию и быстрое окно продолжают работать. Полностью закрыть можно правой кнопкой по значку.' }).show(); }
+  });
+  win.on('closed', () => { quick?.destroy(); surf.close(); if (overlay && !overlay.isDestroyed()) overlay.destroy(); app.quit(); });
   nativeTheme.on('updated', () => { if (!win.isDestroyed()) win.setTitleBarOverlay(bar()); });
 
   const own = (e) => ours(e.senderFrame?.url || '');
@@ -63,8 +82,27 @@ async function start() {
     return true;
   });
   ipcMain.on('theme', (e, t) => { if (own(e)) nativeTheme.themeSource = { light: 'light', dark: 'dark' }[t] || 'system'; });
-  ipcMain.on('stop', (e) => { if (e.sender === overlay?.webContents) chats.stopAll(); });
-  globalShortcut.register('Control+Alt+Q', () => chats.stopAll());
+  ipcMain.on('stop', (e) => { if (e.sender === overlay?.webContents) chats.stopWork(); });
+  ipcMain.handle('open-file', async (e, id, n, folder) => {
+    const f = own(e) && chats.madeFile(String(id), n);
+    if (!f || !/\.(docx|xlsx|pptx|pdf)$/i.test(f.path) || !fs.existsSync(f.path)) return 'Файл перенесён или удалён';
+    if (folder) { shell.showItemInFolder(f.path); return ''; }
+    return shell.openPath(f.path);
+  });
+  ipcMain.handle('settings', (e, patch) => {
+    if (!own(e)) return null;
+    for (const k of ['tray', 'hotkey', 'autostart']) if (typeof patch?.[k] === 'boolean') prefs[k] = patch[k];
+    if (patch) { keep(); apply(); }
+    return { ...prefs, hotkeyOk: !prefs.hotkey || globalShortcut.isRegistered(HOTKEY) };
+  });
+  ipcMain.on('quick-size', (e, h) => { if (e.sender === quick?.webContents) quick.setBounds({ height: Math.max(120, Math.min(640, Math.round(Number(h) || 0))) }); });
+  ipcMain.on('quick-hide', (e) => { if (e.sender === quick?.webContents) quick.hide(); });
+  ipcMain.on('quick-open', (e, id) => { if (e.sender !== quick?.webContents) return; quick.hide(); front(); if (/^[0-9a-f-]{36}$/.test(id)) win.webContents.send('open-chat', id); });
+  ipcMain.on('show-browser', (e) => { if (own(e)) surf.show(); });
+  makeTray();
+  makeQuick(origin);
+  apply();
+  globalShortcut.register('Control+Alt+Q', () => chats.stopWork());
   chats.events.on('screen', (on) => { holding = on; watch(on); });
   // Долгое дело закончилось, а окно свёрнуто или закрыто другим: сообщаем
   const states = new Map();
@@ -138,8 +176,66 @@ function install(relaunch) {
   if (installing || leaving || !file || !fs.existsSync(file)) return;
   installing = true;
   spawn(file, [relaunch ? '/SILENT' : '/VERYSILENT', '/SP-', '/SUPPRESSMSGBOXES', '/NORESTART', `/RELAUNCH=${relaunch ? 1 : 0}`], { detached: true, stdio: 'ignore' }).unref();
-  if (relaunch) app.quit();
+  if (relaunch) { quitting = true; app.quit(); }
 }
 
-app.on('will-quit', () => { chats?.stopAll(); finish(); globalShortcut.unregisterAll(); install(false); });
+app.on('will-quit', () => { tray?.destroy(); chats?.stopAll(); finish(); globalShortcut.unregisterAll(); install(false); });
 app.on('window-all-closed', () => app.quit());
+app.on('before-quit', () => { quitting = true; });
+
+// ---------- у часов ----------
+const front = () => { if (!win || win.isDestroyed()) return; if (win.isMinimized()) win.restore(); win.show(); win.focus(); };
+function apply() {
+  if (globalShortcut.isRegistered(HOTKEY)) globalShortcut.unregister(HOTKEY);
+  if (prefs.hotkey) globalShortcut.register(HOTKEY, toggleQuick);
+  if (app.isPackaged && !process.env.RAFFERTY_HOME) app.setLoginItemSettings({ openAtLogin: prefs.autostart, args: ['--hidden'] });
+}
+function makeTray() {
+  tray = new Tray(path.join(HERE, 'icon.ico'));
+  tray.setToolTip('Rafferty AI');
+  tray.on('click', front);
+  const menu = () => {
+    const next = chats.schedule.list().filter((t) => t.on && t.next).sort((a, b) => a.next - b.next)[0];
+    const when = next && new Date(next.next).toLocaleString('ru', { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+    tray.popUpContextMenu(Menu.buildFromTemplate([
+      { label: 'Открыть Rafferty AI', click: front },
+      { label: 'Быстрый вопрос', accelerator: prefs.hotkey ? HOTKEY : undefined, click: toggleQuick },
+      { type: 'separator' },
+      { label: next ? `Дальше: ${next.title.slice(0, 40)}, ${when}` : 'Дел по расписанию нет', enabled: Boolean(next), click: () => { front(); win.webContents.send('open-chat', 'plans'); } },
+      { label: 'Остановить всю работу', click: () => chats.stopWork() },
+      ...(updater?.file() ? [{ label: `Обновить до ${updater.state().next}`, click: () => install(true) }] : []),
+      { type: 'separator' },
+      { label: 'Выйти', click: () => { quitting = true; app.quit(); } },
+    ]));
+  };
+  tray.on('right-click', menu);
+}
+
+// ---------- быстрое окно ----------
+function makeQuick(origin) {
+  quick = new BrowserWindow({ width: 720, height: 140, show: false, frame: false, transparent: true, resizable: false, skipTaskbar: true, alwaysOnTop: true, hasShadow: false, icon: path.join(HERE, 'icon.ico'), webPreferences: { preload: path.join(HERE, 'preload.cjs'), contextIsolation: true, sandbox: true, spellcheck: false } });
+  quick.setAlwaysOnTop(true, 'pop-up-menu');
+  quick.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:\/\//.test(url)) shell.openExternal(url); return { action: 'deny' }; });
+  quick.webContents.on('will-navigate', (e, url) => { if (new URL(url).origin !== origin) e.preventDefault(); });
+  quick.on('blur', () => { if (!quick.webContents.isDevToolsOpened()) quick.hide(); });
+  quick.on('close', (e) => { if (!quitting) { e.preventDefault(); quick.hide(); } });
+  quick.loadURL(`${origin}/?quick=1`);
+}
+async function toggleQuick() {
+  if (!quick || quick.isDestroyed()) return;
+  if (quick.isVisible()) return quick.hide();
+  const { workArea: a } = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+  quick.setBounds({ x: Math.round(a.x + (a.width - 720) / 2), y: Math.round(a.y + a.height * 0.2), width: 720 });
+  quick.show();
+  quick.focus();
+  const text = await Promise.resolve(clipboard.readText()).catch(() => ''); // в новых Electron чтение с ожиданием
+  if (!quick.isDestroyed()) quick.webContents.send('quick', String(text || '').slice(0, 6000));
+}
+
+// ---------- PDF ----------
+async function print(html) {
+  const file = path.join(app.getPath('temp'), `rafferty-${process.pid}-${Date.now()}.html`);
+  fs.writeFileSync(file, html);
+  const page = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true, javascript: false } });
+  try { await page.loadFile(file); return await page.webContents.printToPDF({ printBackground: true, preferCSSPageSize: true }); } finally { page.destroy(); fs.rmSync(file, { force: true }); }
+}

@@ -24,9 +24,9 @@ public static class Hand {
   [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out int v, int n);
   public static System.Collections.Generic.List<string> Windows() { var l = new System.Collections.Generic.List<string>(); EnumWindows((h, x) => { int cloaked = 0; DwmGetWindowAttribute(h, 14, out cloaked, 4); if (IsWindowVisible(h) && cloaked == 0) { var b = new StringBuilder(200); GetWindowText(h, b, 200); if (b.Length > 0 && b.ToString() != "Program Manager") l.Add(h.ToInt64() + "|" + b); } return true; }, IntPtr.Zero); return l; }
-  public static void Focus(long h) { var p = new IntPtr(h); if (IsIconic(p)) ShowWindow(p, 9); Press(0x12, true); Press(0x12, false); SetForegroundWindow(p); }
+  public static void Focus(long h) { var p = new IntPtr(h); if (IsIconic(p)) ShowWindow(p, 9); Press(0x12, true); Press(0x12, false); SetForegroundWindow(p); System.Threading.Thread.Sleep(120); if (GetForegroundWindow() != p) { ShowWindow(p, 6); ShowWindow(p, 9); System.Threading.Thread.Sleep(150); } if (GetForegroundWindow() != p) throw new Exception("The window did not come to the front. Look at the screen again."); }
   public static void Scroll(int x, int y, int amount) { SetCursorPos(x, y); Mouse(0x800, amount); }
-  public static void Text(string s) { foreach (char c in s) { if (c == '\r') continue; if (c == '\n') { Press(0x0D, true); Press(0x0D, false); } else { Key(0, c, 4); Key(0, c, 6); } System.Threading.Thread.Sleep(2); } }
+  public static void Text(string s) { foreach (char c in s) { if (c == '\r') continue; if (c == '\n') { Press(0x0D, true); Press(0x0D, false); } else { Key(0, c, 4); Key(0, c, 6); } System.Threading.Thread.Sleep(10); } }
   public static void Press(int vk, bool down) { bool ext = (vk >= 0x21 && vk <= 0x2E) || vk == 0x5B; Key((ushort)vk, 0, (down ? 0u : 2u) | (ext ? 1u : 0u)); }
   public static string Title() { var b = new StringBuilder(300); GetWindowText(GetForegroundWindow(), b, 300); return b.ToString(); }
 }
@@ -102,9 +102,47 @@ function Get-State([bool]$Picture) {
   $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds
   $o = @{ ok = $true; window = [Hand]::Title(); width = $b.Width; height = $b.Height; elements = @($e.elements); text = $e.text; windows = @([Hand]::Windows() | Select-Object -First 14) }
   # A picture is needed when the window does not describe itself
+  $typed = Get-Typed
+  if ($typed) { $o.typed = $typed.Substring(0, [Math]::Min(300, $typed.Length)) }
   if ($Picture -or $e.elements.Count -lt 6) { $o.image = (Get-Shot).image }
+  $script:unseen = $false
   return $o
 }
+# Text already written in the place where the cursor is
+function Get-Typed {
+  try {
+    $f = $AE::FocusedElement
+    if ($f.Current.IsPassword) { return '' }
+    $p = $null
+    if ($f.TryGetCurrentPattern([Windows.Automation.TextPattern]::Pattern, [ref]$p)) { return ([string]$p.DocumentRange.GetText(400)).Trim() }
+    if ($f.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$p)) { return ([string]$p.Current.Value).Trim() }
+  } catch { }
+  return ''
+}
+# Fast typing loses letters in some programs, so longer text is pasted. The clipboard is put back afterwards
+function Send-Text([string]$t) {
+  if ($t.Length -lt 25 -and $t -notmatch '[^\x20-\x7e]') { [Hand]::Text($t); return }
+  $CB = [Windows.Forms.Clipboard]
+  $old = $null; $can = $false
+  try { $can = -not ($CB::ContainsImage() -or $CB::ContainsFileDropList() -or $CB::ContainsAudio()); if ($can -and $CB::ContainsText()) { $old = $CB::GetText() } } catch { $can = $false }
+  if (-not $can) { [Hand]::Text($t); return }
+  $was = Get-Typed
+  try { $CB::SetText($t.Replace("`r", '').Replace("`n", "`r`n")) } catch { [Hand]::Text($t); return }
+  [Hand]::Press(17, $true); [Hand]::Press(86, $true); [Hand]::Press(86, $false); [Hand]::Press(17, $false)
+  Start-Sleep -Milliseconds 350
+  try { if ($null -ne $old) { $CB::SetText($old) } else { $CB::Clear() } } catch { }
+  # An empty field that stayed empty does not accept pasting
+  if (-not $was -and -not (Get-Typed)) {
+    $p = $null; $known = $false
+    try { $f = $AE::FocusedElement; $known = $f.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$p) -or $f.TryGetCurrentPattern([Windows.Automation.TextPattern]::Pattern, [ref]$p) } catch { }
+    if ($known) { [Hand]::Text($t) }
+  }
+}
+function Assert-Seen {
+  if (-not $script:unseen) { return }
+  if ((Get-Typed).Length -gt 0) { throw "The window '$([Hand]::Title())' already contains the user's text, so nothing was typed or deleted. Open a new document or tab first, then type." }
+}
+$script:unseen = $false # a window was opened but nobody has looked at it yet
 function Invoke-One($c) {
   switch ($c.do) {
     'click' { [Hand]::Click($c.x, $c.y, $c.button -eq 'right', $(if ($c.double) { 2 } else { 1 })) }
@@ -114,9 +152,13 @@ function Invoke-One($c) {
       $secret = $false
       try { $secret = $AE::FocusedElement.Current.IsPassword } catch { }
       if ($secret) { throw 'PASSWORD_FIELD' }
-      [Hand]::Text([string]$c.text)
+      # A program may open with the user's own document: never type into it blindly
+      Assert-Seen
+      $script:unseen = $false
+      Send-Text ([string]$c.text)
     }
     'keys' {
+      if ([string]$c.keys -match '^\s*(delete|backspace|ctrl\s*\+\s*[xsav])\s*$') { Assert-Seen }
       $codes = @(foreach ($k in ([string]$c.keys).ToLower().Split('+')) {
         $k = $k.Trim()
         if ($vk.ContainsKey($k)) { $vk[$k] } elseif ($k -match '^[a-z0-9]$') { [int][char]$k.ToUpper() } else { throw "UNKNOWN_KEY $k" }
@@ -125,8 +167,8 @@ function Invoke-One($c) {
       [Array]::Reverse($codes)
       foreach ($k in $codes) { [Hand]::Press($k, $false) }
     }
-    'focus' { [Hand]::Focus([long]$c.handle) }
-    'launch' { if ($c.app) { Start-Process explorer.exe "shell:AppsFolder\$($c.app)" } else { Start-Process ([string]$c.url) } }
+    'focus' { [Hand]::Focus([long]$c.handle); $script:unseen = $true }
+    'launch' { if ($c.app) { Start-Process explorer.exe "shell:AppsFolder\$($c.app)" } else { Start-Process ([string]$c.url) }; $script:unseen = $true }
     'wait' { Start-Sleep -Milliseconds ([int]$c.ms) }
     default { throw 'UNKNOWN_COMMAND' }
   }
@@ -141,10 +183,13 @@ while ($null -ne ($line = $in.ReadLine())) {
       'look' { $res = Get-State ([bool]$c.picture) }
       'apps' { $res = @{ ok = $true; apps = @(Get-StartApps | ForEach-Object { @{ name = $_.Name; id = $_.AppID } }) } }
       'act' {
-        $n = 0; $problem = ''
+        $n = 0; $problem = ''; $mine = $null
         foreach ($a in $c.actions) {
+          # The person took the mouse: let go at once
+          if ($mine) { $p = [Windows.Forms.Cursor]::Position; if ([Math]::Abs($p.X - $mine.X) + [Math]::Abs($p.Y - $mine.Y) -gt 40) { $problem = 'USER_MOVED_MOUSE'; break } }
           try { Invoke-One $a; $n++ } catch { $problem = $_.Exception.Message; break }
           Wait-Still $(if ($a.do -eq 'launch') { 2500 } elseif ($a.do -in 'type', 'scroll', 'drag') { 250 } else { 700 })
+          if ($a.do -ne 'launch' -and $a.do -ne 'wait') { $mine = [Windows.Forms.Cursor]::Position }
         }
         $res = Get-State ([bool]$c.picture)
         $res.done = $n; $res.problem = $problem

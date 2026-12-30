@@ -19,7 +19,7 @@ export function createImages({ dataDir, getKey, translate, readJson, writeJson }
 
   const engines = () => [
     { id: 'cloudflare', name: 'FLUX.1 Schnell', where: 'Cloudflare', ready: Boolean(getKey('cloudflare')?.key), note: 'Несколько секунд, только квадрат', edit: false },
-    { id: 'agnes', name: 'Agnes Image', where: 'Agnes AI', ready: Boolean(getKey('agnes')?.key), note: 'Бесплатно, любая форма, крупный размер', edit: false },
+    { id: 'agnes', name: 'Agnes Image', where: 'Agnes AI', ready: Boolean(getKey('agnes')?.key), note: 'Бесплатно, любая форма, умеет менять фото', edit: true },
     { id: 'local', name: 'FLUX.2 Klein', where: 'Этот компьютер', ready: installed().images, note: 'Без лимитов и интернета, умеет менять фото', edit: true },
     { id: 'horde', name: 'AI Horde', where: 'Онлайн без ключа', ready: true, note: 'Компьютеры добровольцев, часто занято', edit: false },
   ];
@@ -40,11 +40,11 @@ export function createImages({ dataDir, getKey, translate, readJson, writeJson }
       if (!r.ok || !j.result?.image) throw new Error(j.errors?.[0]?.message || `Ошибка ${r.status}`);
       return Buffer.from(j.result.image, 'base64');
     },
-    async agnes({ prompt, size }, report, signal) {
+    async agnes({ prompt, size, reference }, report, signal) {
       report('Рисуем', null);
       const r = await fetch('https://apihub.agnes-ai.com/v1/images/generations', {
         method: 'POST', signal: AbortSignal.any([signal, AbortSignal.timeout(120_000)]), headers: { authorization: `Bearer ${getKey('agnes').key}`, 'content-type': 'application/json' },
-        body: JSON.stringify({ model: 'agnes-image-2.0-flash', prompt: await translate(prompt), size: SIZES.horde[size].join('x'), n: 1 }),
+        body: JSON.stringify({ model: 'agnes-image-2.0-flash', prompt: await translate(prompt), size: { square: '1024x1024', wide: '1024x768', tall: '768x1024' }[size], ...(reference ? { extra_body: { image: [reference], response_format: 'b64_json' } } : { return_base64: true }) }),
       });
       const j = await r.json();
       const g = j.data?.[0];
@@ -96,7 +96,7 @@ export function createImages({ dataDir, getKey, translate, readJson, writeJson }
     const ready = engines().filter((e) => e.ready);
     let list = engine === 'auto' ? [...ready].sort((a, b) => (size === 'square' ? 0 : (a.id === 'cloudflare') - (b.id === 'cloudflare'))) : ready.filter((e) => e.id === engine);
     if (reference) list = list.filter((e) => e.edit);
-    if (!list.length) bad(reference ? 'Менять фото умеет только рисование без интернета. Его можно скачать в разделе «Модели»' : 'Этот способ рисования не подключён');
+    if (!list.length) bad(reference ? 'Чтобы менять фото, подключите бесплатный Agnes AI или установите рисование без интернета в настройках' : 'Этот способ рисования не подключён');
 
     const id = crypto.randomUUID();
     const ctrl = new AbortController();

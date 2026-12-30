@@ -10,6 +10,8 @@ import { createImages } from './images.mjs';
 import { familyKey, loadScores, describe } from './ranking.mjs';
 import { createChats } from './chats.mjs';
 import { readDoc } from './docs.mjs';
+import { createVideos } from './video.mjs';
+import { createPhone } from './phone.mjs';
 import { createUsage, guess } from './usage.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
@@ -471,7 +473,7 @@ async function readAnswer(out, onText = () => {}, onThink = () => {}, onTool = (
 }
 
 // Один ход разговора. Если все заняты ненадолго, ждём и пробуем снова, а не сдаёмся
-async function think({ messages, retry, small, onNote = () => {}, tools = [], model = 'auto', need = '', prefer = '', chat: chatId = '', kind = 'chat', signal, onText, onThink, onTool, onReset = () => {}, onWait = () => {} }) {
+async function think({ messages, retry, small, onNote = () => {}, tools = [], model = 'auto', need = '', prefer = '', avoid = '', chat: chatId = '', kind = 'chat', signal, onText, onThink, onTool, onReset = () => {}, onWait = () => {} }) {
   const id = ([p, m]) => `${p.id}/${m}`;
   let last;
   for (let attempt = 0; attempt < 5; attempt++) {
@@ -479,6 +481,8 @@ async function think({ messages, retry, small, onNote = () => {}, tools = [], mo
     let queue = all.filter(isFree);
     // Удачную модель держим до конца работы: она уже в курсе дела
     if (prefer) queue = [...queue.filter((q) => id(q) === prefer), ...queue.filter((q) => id(q) !== prefer)];
+    // Проверять должна другая модель, иначе она повторит свою же ошибку
+    if (avoid) { const same = familyKey(avoid); queue = [...queue.filter((q) => familyKey(q[1]) !== same), ...queue.filter((q) => familyKey(q[1]) === same)]; }
     if (queue.length) {
       const began = Date.now();
       if (queue[0][0].kind === 'local') {
@@ -607,7 +611,8 @@ async function state() {
   }));
 }
 
-const chats = createChats({ dataDir: DATA, readJson, writeJson, think, images, ...(process.env.WORK_ROOT && { workRoot: process.env.WORK_ROOT }) });
+const videos = createVideos({ dataDir: DATA, getKey: (id) => keys[id], translate, readJson, writeJson });
+const chats = createChats({ dataDir: DATA, readJson, writeJson, think, images, videos, ...(process.env.WORK_ROOT && { workRoot: process.env.WORK_ROOT }) });
 export { chats };
 const finish = () => { spend.flush(); closeOffline(); };
 export { finish };
@@ -695,6 +700,8 @@ async function readRaw(req, limit = 20_000_000) {
   }
   return Buffer.concat(parts);
 }
+// С телефона нельзя снять все вопросы разом: каждую команду человек подтверждает
+const phoneBody = async (req) => { const b = await readBody(req); if (b.mode === 'all') b.mode = 'ask'; return b; };
 async function readBody(req) {
   const raw = await readRaw(req);
   try {
@@ -706,12 +713,13 @@ async function readBody(req) {
 
 const FILES = {
   '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'],
-  '/md.js': ['md.js', 'text/javascript'], '/chat.js': ['chat.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'], '/motion.css': ['motion.css', 'text/css'], '/icon.svg': ['icon.svg', 'image/svg+xml'],
+  '/md.js': ['md.js', 'text/javascript'], '/chat.js': ['chat.js', 'text/javascript'], '/voice.js': ['voice.js', 'text/javascript'], '/plans.js': ['plans.js', 'text/javascript'], '/screens.css': ['screens.css', 'text/css'], '/pdf.mjs': ['../vendor/pdfjs/pdf.min.mjs', 'text/javascript'], '/pdf.worker.mjs': ['../vendor/pdfjs/pdf.worker.min.mjs', 'text/javascript'], '/qr.mjs': ['../vendor/qr/qrcode.mjs', 'text/javascript'], '/style.css': ['style.css', 'text/css'], '/motion.css': ['motion.css', 'text/css'], '/icon.svg': ['icon.svg', 'image/svg+xml'],
 };
 
 // Страницы из интернета не должны тратить ваши лимиты и менять ключи,
 // поэтому принимаем запросы только с этого же адреса.
 function isForeign(req) {
+  if (req.phone) return false; // адрес, ключ и источник уже проверил phone.mjs
   const okHosts = [`localhost:${server.address().port}`, `127.0.0.1:${server.address().port}`];
   if (!okHosts.includes(req.headers.host)) return true;
   const { origin } = req.headers;
@@ -719,7 +727,7 @@ function isForeign(req) {
   return req.headers['sec-fetch-site'] === 'cross-site' && req.headers['sec-fetch-mode'] !== 'navigate';
 }
 
-export const server = http.createServer(async (req, res) => {
+const handler = async (req, res) => {
   try {
     if (isForeign(req)) return sendError(res, 403, 'Запрос с чужого адреса отклонён');
     const { pathname } = new URL(req.url, 'http://localhost');
@@ -727,11 +735,12 @@ export const server = http.createServer(async (req, res) => {
       const [file, type] = FILES[pathname];
       res.writeHead(200, {
         'content-type': `${type}; charset=utf-8`, 'cache-control': 'no-cache', 'x-content-type-options': 'nosniff',
-        'content-security-policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+        'content-security-policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
       });
       return res.end(fs.readFileSync(path.join(ROOT, 'public', file)));
     }
     if (req.method === 'GET' && pathname === '/api/state') return send(res, 200, await state());
+    if (pathname === '/api/phone') return send(res, 200, req.method === 'POST' ? await phone.set(await readBody(req)) : phone.state());
     if (pathname === '/api/offline' && req.method === 'GET') return send(res, 200, await offlineState());
     if (pathname === '/api/offline' && (req.method === 'POST' || req.method === 'DELETE')) {
       const model = String((await readBody(req)).model || '').trim();
@@ -742,7 +751,7 @@ export const server = http.createServer(async (req, res) => {
     if (pathname === '/api/offline/place' && req.method === 'POST') { await moveOffline((await readBody(req)).dir); modelCache.delete('ollama'); return send(res, 200, { ok: true }); }
     if (pathname === '/api/doc' && req.method === 'POST') {
       const name = decodeURIComponent(String(req.headers['x-name'] || ''));
-      try { return send(res, 200, { text: await readDoc(name, await readRaw(req, 40_000_000)) }); } catch (e) { return sendError(res, e.http || 400, e.message); }
+      try { return send(res, 200, { text: await readDoc(name, await readRaw(req, 40_000_000)) }); } catch (e) { return send(res, e.http || 400, { error: { message: e.message, scan: Boolean(e.scan) } }); }
     }
     if (pathname === '/api/packs' && req.method === 'POST') {
       const b = await readBody(req);
@@ -763,10 +772,36 @@ export const server = http.createServer(async (req, res) => {
     }
     const photo = req.method === 'GET' && pathname.startsWith('/attached/') && chats.photoFile(pathname.slice(10));
     if (photo) { res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': 'private, max-age=31536000, immutable', 'x-content-type-options': 'nosniff' }); return res.end(fs.readFileSync(photo)); }
-    if (await chats.handle(req, res, pathname, { send, readBody })) return;
+    if (await chats.handle(req, res, pathname, { send, readBody: req.phone ? phoneBody : readBody })) return;
     if (pathname === '/api/voice' && req.method === 'POST') return send(res, 200, { text: await hear(await readRaw(req)) });
+    if (pathname === '/api/ocr' && req.method === 'POST') {
+      // Сканы: страницу-картинку переписывает в текст модель, которая видит
+      const { pages = [] } = await readBody(req);
+      const list = pages.slice(0, 12).filter((x) => /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(x));
+      if (!list.length) return sendError(res, 400, 'Нет страниц для распознавания');
+      const text = []; const abort = AbortSignal.timeout(240_000);
+      const work = async (k) => { for (let i = k; i < list.length; i += 2) text[i] = (await think({ kind: 'scan', signal: abort, messages: [{ role: 'user', content: [{ type: 'text', text: 'Transcribe all text on this scanned page exactly, in its original language. Keep headings, lists and tables as Markdown. Write [неразборчиво] where you cannot read. Output only the text.' }, { type: 'image_url', image_url: { url: list[i] } }] }] })).message.content; };
+      await Promise.all([work(0), work(1)]);
+      return send(res, 200, { text: text.map((t, i) => `[Страница ${i + 1} из ${list.length}]\n${t}`).join('\n\n') });
+    }
+    const made = /^\/made\/([0-9a-f-]{36})\/(\d+)$/.exec(pathname);
+    if (made && req.method === 'GET') {
+      const f = chats.madeFile(made[1], made[2]);
+      if (!f || !fs.existsSync(f.path)) return sendError(res, 404, 'Файл перенесён или удалён');
+      res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(f.name)}`, 'x-content-type-options': 'nosniff' });
+      return res.end(fs.readFileSync(f.path));
+    }
+    const clip = req.method === 'GET' && pathname.startsWith('/videos/') && videos.file(pathname.slice(8));
+    if (clip) {
+      const { size } = fs.statSync(clip); const m = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range || '');
+      const from = m ? Number(m[1]) : 0; const to = m && m[2] ? Math.min(Number(m[2]), size - 1) : size - 1;
+      if (from > to) { res.writeHead(416, { 'content-range': `bytes */${size}` }); return res.end(); }
+      res.writeHead(m ? 206 : 200, { 'content-type': 'video/mp4', 'accept-ranges': 'bytes', 'content-length': to - from + 1, ...(m && { 'content-range': `bytes ${from}-${to}/${size}` }), 'x-content-type-options': 'nosniff' });
+      return fs.createReadStream(clip, { start: from, end: to }).pipe(res);
+    }
+    if (pathname.startsWith('/api/videos/') && req.method === 'DELETE') return videos.remove(pathname.slice(12)) ? send(res, 200, { ok: true }) : sendError(res, 404, 'Видео не найдено');
     if (pathname === '/api/images') {
-      if (req.method === 'GET') return send(res, 200, { engines: images.engines(), items: images.list() });
+      if (req.method === 'GET') return send(res, 200, { engines: images.engines(), items: images.list(), videos: videos.list(), canVideo: videos.ready() });
       if (req.method === 'POST') return send(res, 202, images.create(await readBody(req)));
     }
     const im = pathname.match(/^\/api\/images\/([0-9a-f-]{36})$/);
@@ -790,7 +825,9 @@ export const server = http.createServer(async (req, res) => {
     if (!e.http) console.error(e);
     sendError(res, e.http || 500, e.message || 'Внутренняя ошибка, подробности в окне сервера');
   }
-});
+};
+export const server = http.createServer(handler);
+export const phone = createPhone({ readJson, writeJson, handler });
 
 // Короткая проверка, кто из сильных сейчас отвечает: по одному крошечному запросу, не чаще раза в шесть часов
 async function scout() {
@@ -814,6 +851,8 @@ async function scout() {
 
 export function warmUp() {
   setTimeout(() => scout().catch(() => {}), 1200);
+  setTimeout(() => chats.start(), 5000);
+  phone.start();
   if (installed().ollama) ensureOllama().catch((e) => console.log(e.message));
   state().catch(() => {});
 }

@@ -7,6 +7,10 @@
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/motion.css">
+  <link rel="stylesheet" href="/screens.css">
+  <meta name="theme-color" content="#212121">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
 </head>
 <body>
   <aside class="side" id="side">
@@ -17,11 +21,12 @@
     <nav class="nav" aria-label="Разделы">
       <button type="button" id="newChat" data-icon="edit"><span>Новый чат</span></button>
       <button type="button" id="search" data-icon="search"><span>Поиск</span><kbd>Ctrl K</kbd></button>
-      <button type="button" data-view="images" data-icon="image"><span>Картинки</span></button>
+      <button type="button" data-view="images" data-icon="image"><span>Картинки и видео</span></button>
+      <button type="button" data-view="plans" data-icon="clock"><span>Расписание</span></button>
       <button type="button" data-view="compare" data-icon="columns"><span>Сравнение</span></button>
       <button type="button" data-view="models" data-icon="rank"><span>Модели</span></button>
       <button type="button" data-view="limits" data-icon="meter"><span>Лимиты</span></button>
-      <button type="button" data-view="hub" data-icon="gear"><span>Настройки</span></button>
+      <button type="button" class="no-phone" data-view="hub" data-icon="gear"><span>Настройки</span></button>
     </nav>
     <div class="chats" id="chats"></div>
     <button class="update" id="update" type="button" hidden></button>
@@ -53,12 +58,17 @@
             <button class="toggle" id="place" type="button" aria-haspopup="dialog" hidden></button>
             <button class="toggle" id="mode" type="button" title="Когда спрашивать разрешение" aria-haspopup="dialog" hidden></button>
             <span class="gap"></span>
+            <button class="icon only-quick" id="quickNew" type="button" data-icon="edit" aria-label="Новый вопрос" title="Новый вопрос"></button>
+            <button class="icon only-quick" id="quickOpen" type="button" data-icon="full" aria-label="Открыть в программе" title="Открыть в программе"></button>
+            <button class="toggle" id="effort" type="button" title="Быстрее или качественнее" aria-haspopup="dialog"></button>
             <button class="pick" id="pickOne" type="button" aria-haspopup="dialog"></button>
             <button class="icon" id="mic" type="button" data-icon="mic" aria-label="Надиктовать" title="Надиктовать" hidden></button>
+            <button class="icon no-phone" id="talk" type="button" data-icon="wave" aria-label="Поговорить голосом" title="Поговорить голосом" hidden></button>
             <button class="send" id="chatSend" type="submit"></button>
           </div>
           <input type="file" id="file" multiple hidden>
         </form>
+        <button class="clipline only-quick" id="clipLine" type="button" hidden></button>
         <div class="ideas" id="ideas"></div>
         <div class="project-home" id="projectHome" hidden></div>
         <button class="tip" id="tip" type="button" hidden>Подключите бесплатные ключи Gemini, Groq и OpenRouter: ответы станут умнее, а лимитов хватит надолго</button>
@@ -82,6 +92,9 @@
 
     <section class="view" id="view-images" hidden>
       <div class="scroll"><div class="page wide" id="gallery"></div></div>
+    </section>
+    <section class="view" id="view-plans" hidden>
+      <div class="scroll"><div class="page" id="plans"></div></div>
     </section>
     <section class="view" id="view-models" hidden>
       <div class="scroll" id="modelScroll"><div class="page" id="models"></div></div>

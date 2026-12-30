@@ -1,9 +1,10 @@
 // Чат: переписка с шагами работы, поле ввода, проекты и список чатов
 export function createChat(ui) {
-  const { $, el, icon, iconBtn, btn, api, toast, tryDo, openBox, closeBox, confirmBox, zoom, copyText, load, save, morph, enter, patchMd, markdown, throttled, seconds, setSend, ava, viaName, provName, split, grow, wide, show, view, greet, picks } = ui;
+  const { $, el, icon, iconBtn, btn, api, toast, tryDo, openBox, closeBox, confirmBox, zoom, copyText, load, save, morph, enter, patchMd, markdown, throttled, seconds, setSend, ava, viaName, provName, split, grow, wide, show, view, greet, picks, quick } = ui;
   let chats = new Map(); let projects = [];
   let id = null; let project = ''; let log = []; let mode = load('mode', 'ask'); let folder = '';
   let photo = null; let files = []; let drawing = false; let size = load('size', 'square');
+  let effort = quick ? 'fast' : load('effort', 'normal'); let watcher = null;
   let openProjects = new Set(load('openProjects', []));
   const cur = () => chats.get(id);
   const active = () => ['working', 'waiting'].includes(cur()?.status);
@@ -40,10 +41,14 @@ export function createChat(ui) {
     write_file: ['edit', (a, i) => `${i.diff?.before === null ? 'Создаёт' : 'Переписывает'} ${a.path}`, 'правка файлов'], edit_file: ['edit', (a) => `Правит ${a.path}`, 'правка файлов'],
     run_command: ['terminal', (a) => a.why || 'Запускает команду', 'команды'], command_output: ['terminal', () => 'Проверяет команду', 'команды'],
     use_computer: ['screen', () => 'Хочет управлять мышью и клавиатурой', 'управление компьютером'], computer: ['screen', (a, i) => a.what || (i.window ? `Смотрит на «${i.window}»` : 'Смотрит на экран'), 'управление компьютером'],
+    use_browser: ['globe', () => 'Хочет открыть браузер', 'работа в браузере'], browser: ['globe', (a, i) => a.what || (i.window ? `Смотрит «${i.window}»` : 'Работает в браузере'), 'работа в браузере'],
+    make_document: ['doc', (a) => `Готовит документ «${a.name || ''}»`, 'документ'], make_video: ['film', () => 'Снимает видео', 'видео'],
+    schedule: ['clock', (a, i) => (a.action === 'list' ? 'Смотрит расписание' : i.plan ? `${i.plan.gone ? 'Убрать из расписания' : 'Запланировать'}: ${i.plan.title}` : 'Планирует дело'), 'расписание'],
+    second_look: ['shield', (a, i) => (i.state === 'run' ? 'Вторая модель проверяет ответ' : i.state !== 'done' ? 'Проверка второй моделью не состоялась' : i.problems?.length ? 'Вторая модель нашла неточности, ответ исправлен' : 'Вторая модель проверила ответ, ошибок нет'), 'проверка ответа'],
     draw_image: ['brush', () => 'Рисует', 'рисование'], show_page: ['page', (a) => `Готовит страницу «${a.title || ''}»`, 'страница'], ask_user: ['spark', (a) => a.question, 'вопрос'],
     remember: ['mark', (a) => `Запомнить: ${a.text}`, 'память'], delegate: ['team', (a) => `Поручает помощникам: ${(a.tasks || []).length}`, 'помощники'],
   };
-  const titleOf = (i) => (STEP[i.tool] || ['spark', () => i.tool])[1](i.args || {}, i);
+  const titleOf = (i) => (i.risk && i.state === 'ask' ? i.risk : (STEP[i.tool] || ['spark', () => i.tool])[1](i.args || {}, i));
   const answer = (n, decision, text) => tryDo(() => api(`/api/chats/${id}/answer`, 'POST', { n, decision, text }));
   function diffView(d) {
     const box = el('div', { className: 'diff' });
@@ -61,6 +66,9 @@ export function createChat(ui) {
     if (i.diff) n.append(diffView(i.diff));
     if (i.links) n.append(el('div', { className: 'links' }, i.links.map((l) => el('a', { href: l.url, target: '_blank', rel: 'noopener noreferrer', title: l.url }, l.title || HOST(l.url), el('small', { textContent: HOST(l.url) })))));
     if (i.subs) n.append(...i.subs.map((s) => el('div', { className: 'sub' }, s.state === 'run' ? spin() : icon(s.state === 'done' ? 'check' : 'x'), s.title, el('small', { textContent: plural(s.steps, 'шаг', 'шага', 'шагов') }))));
+    if (i.problems?.length) n.append(el('ul', { className: 'issues' }, i.problems.map((p) => el('li', { textContent: p }))));
+    if (i.tool === 'second_look' && i.via) n.append(el('small', { textContent: `Проверяла ${viaName(i.via)}` }));
+    if (i.plan && !i.plan.gone) n.append(el('small', { textContent: i.plan.text }));
     if (i.answer) n.append(el('small', { textContent: `Вы ответили: ${i.answer}` }));
     if (i.memory) n.append(btn('Забыть', () => tryDo(async () => { await api('/api/memory', 'DELETE', { id: i.memory }); toast('Забыто'); })));
     if (i.state === 'denied') n.append(el('small', { textContent: 'Вы не разрешили' }));
@@ -90,12 +98,15 @@ export function createChat(ui) {
     if (i.tool === 'run_command') n.append(el('pre', { className: 'cmd', textContent: i.args.command }));
     if (i.diff) n.append(diffView(i.diff));
     if (['use_computer', 'computer'].includes(i.tool)) n.append(el('p', { textContent: `Разрешение действует до конца ответа. Содержимое экрана увидит онлайн-модель, поэтому закройте личное.${window.desktop ? ' Остановить сразу: Ctrl+Alt+Q.' : ''}` }));
-    n.append(el('div', { className: 'permit' }, btn('Разрешить', () => answer(i.n, 'yes'), 'main'), i.canAll && !['use_computer', 'computer'].includes(i.tool) && btn('Разрешать до конца ответа', () => answer(i.n, 'all')), btn('Нет', () => answer(i.n, 'no'))));
-    if (!i.canAll) n.append(el('small', { textContent: i.tool === 'remember' ? 'Спрашиваем, потому что перед этим модель читала чужие страницы.' : 'О таких командах спрашиваем всегда: они могут удалить данные или выйти в интернет.' }));
+    if (['use_browser', 'browser'].includes(i.tool)) n.append(el('p', { textContent: i.risk ? 'Такие кнопки нажимаем только с вашего согласия.' : 'Откроется отдельное окно браузера. Разрешение действует до конца ответа. Входить на сайты и вводить пароли будете вы сами.' }));
+    if (i.plan && !i.plan.gone) n.append(el('p', { className: 'when-line' }, el('b', { textContent: i.plan.text[0].toUpperCase() + i.plan.text.slice(1) }), el('br'), i.plan.task));
+    n.append(el('div', { className: 'permit' }, btn('Разрешить', () => answer(i.n, 'yes'), 'main'), i.canAll && !['use_computer', 'computer', 'use_browser', 'browser'].includes(i.tool) && btn('Разрешать до конца ответа', () => answer(i.n, 'all')), btn('Нет', () => answer(i.n, 'no'))));
+    if (!i.canAll && !i.risk && !i.plan) n.append(el('small', { textContent: i.tool === 'remember' ? 'Спрашиваем, потому что перед этим модель читала чужие страницы.' : 'О таких командах спрашиваем всегда: они могут удалить данные или выйти в интернет.' }));
     return n;
   }
   function artNode(i) {
     const src = i.image && `/images/${i.image.file}`;
+    if (i.video) return el('div', { className: 'bot' }, film(i.video), el('div', { className: 'acts' }, el('span', { className: 'via', textContent: `${i.video.engine}, ${seconds(i.video.ms)}` })));
     if (src) return el('div', { className: 'bot' }, el('div', { className: 'art reveal' }, el('img', { src, alt: i.image.prompt, onclick: () => zoom(src, i.image.prompt) })), el('div', { className: 'acts' }, el('a', { className: 'icon', href: src, download: i.image.file, ariaLabel: 'Скачать', title: 'Скачать' }, icon('save')), el('span', { className: 'via', textContent: `${i.image.engine}, ${seconds(i.image.ms)}` })));
     if (i.state !== 'run') return stepRow(i);
     const bar = el('div', { className: 'bar', hidden: i.progress === null || i.progress === undefined }, el('i'));
@@ -103,6 +114,30 @@ export function createChat(ui) {
     return el('div', { className: 'art' }, el('div', { className: `canvas ${i.size || i.args?.size || 'square'}` }, el('i', { className: 'blob' }), el('i', { className: 'blob two' }), el('i', { className: 'blob three' }), el('span', { textContent: i.stage || 'Начинаем' }), bar));
   }
   const pageNode = (i) => el('button', { type: 'button', className: 'pagecard', onclick: () => openPage(i.page) }, icon('page'), el('span', { className: 'what' }, el('b', { textContent: i.page.title }), el('small', { textContent: 'Страница готова, нажмите, чтобы открыть' })), icon('right'));
+  // Свой проигрыватель: кнопка, полоса, время
+  function film(v) {
+    const video = el('video', { src: `/videos/${v.file}`, preload: 'metadata', playsInline: true, loop: true });
+    const fill = el('i'); const time = el('span', { textContent: '0:00' });
+    const at = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+    const play = () => { if (video.paused) video.play(); else video.pause(); };
+    const track = el('button', { type: 'button', className: 'track', ariaLabel: 'Перемотать', onclick: (e) => { const r = track.getBoundingClientRect(); if (e.clientX) video.currentTime = ((e.clientX - r.left) / r.width) * video.duration; }, onkeydown: (e) => { if (e.key === 'ArrowRight') video.currentTime += 1; if (e.key === 'ArrowLeft') video.currentTime -= 1; } }, fill);
+    const mute = iconBtn('sound', 'Звук', () => { video.muted = !video.muted; mute.replaceChildren(icon(video.muted ? 'mute' : 'sound')); });
+    const box = el('div', { className: 'film' }, video, el('button', { type: 'button', className: 'big', ariaLabel: 'Смотреть', onclick: play }, icon('play')), el('div', { className: 'line' }, time, track, mute, el('a', { className: 'icon', href: video.src, download: v.file, ariaLabel: 'Скачать', title: 'Скачать' }, icon('save')), iconBtn('full', 'Во весь экран', () => (document.fullscreenElement ? document.exitFullscreen() : box.requestFullscreen()))));
+    video.onclick = play;
+    video.onloadedmetadata = () => { box.classList.toggle('tall', video.videoHeight > video.videoWidth); time.textContent = at(video.duration); };
+    video.ontimeupdate = () => { fill.style.width = `${(video.currentTime / video.duration) * 100}%`; time.textContent = at(video.currentTime); };
+    video.onplay = () => box.classList.add('play'); video.onpause = () => box.classList.remove('play');
+    video.onerror = () => box.replaceChildren(el('p', { textContent: 'Файл видео не найден' }));
+    return box;
+  }
+  const weigh = (n) => (n < 1e6 ? `${Math.max(1, Math.round(n / 1024))} КБ` : `${(n / 1048576).toLocaleString('ru', { maximumFractionDigits: 1 })} МБ`);
+  const KIND = { docx: ['W', 'Документ Word'], xlsx: ['X', 'Таблица Excel'], pptx: ['P', 'Презентация PowerPoint'], pdf: ['PDF', 'Документ PDF'] };
+  function fileNode(i) {
+    const ext = i.file.name.split('.').pop(); const href = `/made/${id}/${i.n}`; const app = window.desktop?.openFile;
+    const get = () => el('a', { href, download: i.file.name }).click();
+    const open = (folder) => (app ? tryDo(async () => { const e = await app(id, i.n, folder); if (e) throw new Error(e); }) : get());
+    return el('div', { className: 'filecard' }, el('span', { className: `sheet ${ext}`, ariaHidden: 'true', textContent: KIND[ext]?.[0] }), el('button', { type: 'button', className: 'what', title: i.file.path, onclick: () => open(false) }, el('b', { textContent: i.file.name }), el('small', { textContent: `${KIND[ext]?.[1]}, ${weigh(i.file.size)}` })), app && iconBtn('folder', 'Показать в папке', () => open(true)), btn(app ? 'Открыть' : 'Скачать', () => open(false)));
+  }
   let speaking = null;
   function speak(text, b) {
     speechSynthesis.cancel();
@@ -137,12 +172,12 @@ export function createChat(ui) {
   const kept = new Map(); // ключ куска -> {node, sig}
   function pieces() {
     const out = [];
-    const lastText = log.findLast((i) => i.type === 'text' && !i.step);
+    const lastText = log.findLast((i) => i.type === 'text' && !i.step); const tail = log.findLast((i) => i.tool !== 'second_look');
     for (const i of log) {
-      if (i.type === 'step' && i.state !== 'ask' && !['draw_image', 'show_page'].includes(i.tool)) {
+      if (i.type === 'step' && i.state !== 'ask' && !['draw_image', 'make_video', 'show_page'].includes(i.tool) && !i.file) {
         const p = out.at(-1);
         if (p?.work) p.work.push(i); else out.push({ key: `w${i.n}`, work: [i] });
-      } else out.push({ key: `${i.type}${i.n}`, one: i, last: i === lastText && i === log.at(-1) });
+      } else out.push({ key: `${i.type}${i.n}`, one: i, last: i === lastText && i === tail });
     }
     return out;
   }
@@ -152,10 +187,11 @@ export function createChat(ui) {
     if (i.type === 'user') return userNode(i);
     if (i.type === 'text') return textNode(i, p.last);
     if (i.type === 'note') return el('div', { className: 'wait', textContent: i.text });
-    if (i.type === 'draft') return el('div', { className: 'work now' }, el('div', { className: 'step-top' }, spin(), el('span', { className: 'shine', textContent: `${{ show_page: 'Пишет страницу', write_file: 'Пишет файл', edit_file: 'Готовит правку', delegate: 'Готовит задания', run_command: 'Готовит команду' }[i.tool] || 'Готовит следующий шаг'}, ${kilo(i.size)} знаков` })));
+    if (i.type === 'draft') return el('div', { className: 'work now' }, el('div', { className: 'step-top' }, spin(), el('span', { className: 'shine', textContent: `${{ show_page: 'Пишет страницу', make_document: 'Пишет документ', write_file: 'Пишет файл', edit_file: 'Готовит правку', delegate: 'Готовит задания', run_command: 'Готовит команду' }[i.tool] || 'Готовит следующий шаг'}, ${kilo(i.size)} знаков` })));
     if (i.type === 'error') return el('div', { className: 'fail' }, i.text, i === log.at(-1) && !active() ? el('div', { className: 'permit' }, btn('Повторить', () => retry()), !/^auto/.test(picks.model()) && btn('Спросить через «Авто»', () => { picks.setModel('auto'); retry(undefined, undefined, 'auto'); })) : '');
     if (i.state === 'ask') return askNode(i);
-    if (i.tool === 'draw_image') return artNode(i);
+    if (['draw_image', 'make_video'].includes(i.tool)) return artNode(i);
+    if (i.file) return fileNode(i);
     return i.page ? pageNode(i) : workNode([i], old?.querySelector('details'));
   }
   const sigOf = (p) => JSON.stringify([p.work || p.one, p.last, active(), p.one?.live && log.at(-1)?.type === 'draft', p.work?.at(-1) === log.at(-1)], (k, v) => (k === 'shot' ? v.length : v));
@@ -188,6 +224,7 @@ export function createChat(ui) {
     box.dataset.ready = '1';
     if (stick) scroll.scrollTop = scroll.scrollHeight;
     renderHead();
+    watcher?.(log, cur(), askNode);
   }
   const redraw = throttled(draw);
   function renderHead() {
@@ -226,8 +263,8 @@ export function createChat(ui) {
       if (id !== next) return;
       if (!c) return open(null);
       log = c.log; chats.set(id, { ...c, log: undefined });
-      mode = c.mode; folder = c.folder; picks.setModel(c.model, true);
-    } else mode = load('mode', 'ask');
+      mode = c.mode; folder = c.folder; effort = c.effort || 'normal'; picks.setModel(c.model, true);
+    } else { mode = load('mode', 'ask'); effort = quick ? 'fast' : load('effort', 'normal'); }
     const paint = () => {
       show('chat');
       $('thread').replaceChildren(); delete $('thread').dataset.ready;
@@ -290,7 +327,7 @@ export function createChat(ui) {
       { icon: 'trash', text: 'Удалить', danger: true, run: () => confirmBox('Удалить чат?', `«${c.title}» исчезнет навсегда. Файлы на диске останутся.`, 'Удалить', async () => { await api(`/api/chats/${c.id}`, 'DELETE'); if (id === c.id) open(null); }) },
     ]);
   }
-  const chatRow = (c) => el('div', { className: `chat${c.id === id && view() === 'chat' ? ' on' : ''}` }, el('button', { type: 'button', className: 'open', title: c.title, onclick: () => open(c.id) }, c.status === 'working' ? spin() : c.status === 'waiting' ? el('i', { className: 'need', title: 'Ждёт вашего ответа' }) : '', el('span', { textContent: c.title })), iconBtn('dots', `Действия: ${c.title}`, (e) => chatMenu(e.currentTarget, c)));
+  const chatRow = (c) => el('div', { className: `chat${c.id === id && view() === 'chat' ? ' on' : ''}` }, el('button', { type: 'button', className: 'open', title: c.title, onclick: () => open(c.id) }, c.status === 'working' ? spin() : c.status === 'waiting' ? el('i', { className: 'need', title: 'Ждёт вашего ответа' }) : c.from ? icon('clock') : '', el('span', { textContent: c.title })), iconBtn('dots', `Действия: ${c.title}`, (e) => chatMenu(e.currentTarget, c)));
   function renderSide() {
     const all = [...chats.values()].sort((a, b) => b.updated - a.updated);
     const day = new Date().setHours(0, 0, 0, 0);
@@ -339,12 +376,15 @@ export function createChat(ui) {
   // ---------- поле ввода ----------
   const SIZES = { square: 'Квадрат', wide: 'Широкая', tall: 'Высокая' };
   const MODES = { ask: ['Спрашивать', 'shield', 'Перед правками и командами'], edits: ['Править самой', 'edit', 'Файлы меняет сразу, о командах спрашивает'], all: ['Без вопросов', 'bolt', 'Спросит только об опасном'] };
+  const EFFORT = { fast: ['Быстро', 'bolt', 'Ответ почти сразу. Для простых вопросов'], normal: ['Обычно', 'spark', 'Сильная модель без долгих проверок'], best: ['Тщательно', 'gem', 'Ответ перепроверит вторая модель. Дольше, но точнее'] };
   function renderChips() {
+    $('effort').hidden = drawing;
+    $('effort').replaceChildren(icon(EFFORT[effort][1]), el('span', { textContent: EFFORT[effort][0] }));
     const p = proj(cur()?.project || project);
     const place = folder || p?.folder;
     $('chips').replaceChildren(...[
       photo && el('span', { className: 'shot' }, el('img', { src: photo, alt: 'Фото к сообщению' }), el('button', { type: 'button', ariaLabel: 'Убрать фото', onclick: () => setPhoto(null) }, icon('x'))),
-      ...files.map((f) => el('button', { type: 'button', className: 'tag', title: 'Убрать', onclick: () => { files = files.filter((x) => x !== f); renderChips(); } }, icon('file'), f.name, icon('x'))),
+      ...files.map((f) => el('button', { type: 'button', className: 'tag', title: 'Убрать', onclick: () => { files = files.filter((x) => x !== f); renderChips(); } }, f.busy ? spin() : icon('file'), f.name, icon('x'))),
     ].filter(Boolean));
     $('chips').hidden = !$('chips').childElementCount;
     $('place').hidden = !place;
@@ -374,6 +414,7 @@ export function createChat(ui) {
       toast(`Читаем ${file.name}…`);
       const res = await fetch('/api/doc', { method: 'POST', headers: { 'x-name': encodeURIComponent(file.name) }, body: file }).catch(() => null);
       const j = await res?.json().catch(() => null);
+      if (j?.error?.scan) return readScan(file);
       if (!res?.ok) return toast(j?.error?.message || 'Документ не прочитался');
       files.push({ name: file.name, text: j.text });
       return renderChips();
@@ -384,16 +425,45 @@ export function createChat(ui) {
     files.push({ name: file.name, text });
     renderChips();
   }
+  // Скан: рисуем страницы картинками, а текст с них читает модель, которая видит
+  async function readScan(file) {
+    try {
+      const pdf = await import('/pdf.mjs');
+      pdf.GlobalWorkerOptions.workerSrc = '/pdf.worker.mjs';
+      const task = pdf.getDocument({ data: await file.arrayBuffer(), isEvalSupported: false });
+      const doc = await task.promise; const n = Math.min(doc.numPages, 12); const pages = [];
+      for (let i = 1; i <= n; i++) {
+        toast(`Это скан. Готовим страницу ${i} из ${n}…`);
+        const page = await doc.getPage(i); const base = page.getViewport({ scale: 1 }); const viewport = page.getViewport({ scale: Math.min(3, 1500 / Math.max(base.width, base.height)) });
+        const canvas = el('canvas', { width: Math.round(viewport.width), height: Math.round(viewport.height) });
+        await page.render({ canvas, canvasContext: canvas.getContext('2d'), viewport, background: '#fff' }).promise;
+        pages.push(canvas.toDataURL('image/jpeg', 0.8));
+      }
+      const total = doc.numPages; task.destroy();
+      const wait = { name: `${file.name}: распознаём текст`, text: '', busy: true };
+      files.push(wait); renderChips();
+      try {
+        const r = await api('/api/ocr', 'POST', { pages });
+        files = files.map((f) => (f === wait ? { name: file.name, text: `(Распознано со скана)\n${r.text}` } : f));
+        toast(total > n ? `Прочитаны первые ${n} страниц из ${total}` : 'Скан прочитан');
+      } catch (e) { files = files.filter((f) => f !== wait); throw e; } finally { renderChips(); }
+    } catch (e) { toast(e.message || 'Скан не прочитался'); }
+  }
   const takeAll = async (l) => { for (const f of [...l].slice(0, 8)) await takeFile(f); $('chatInput').focus(); };
   const setFolder = (f) => { folder = f; if (id) patch(id, { folder: f }); renderChips(); };
+  const start = (text) => { const t = $('chatInput'); setDrawing(false); t.value = t.value || text; grow(t); t.focus(); };
   $('attach').onclick = (e) => menu(e.currentTarget, [
     { icon: 'clip', text: 'Фото или файл', note: 'PDF, Word, Excel, код. Можно перетащить', run: () => $('file').click() },
     { icon: 'folder', text: 'Работать с папкой', note: 'Код, документы, команды', run: () => tryDo(async () => { const f = await pickFolder(); if (f) setFolder(f); }) },
     { icon: 'brush', text: 'Нарисовать картинку', run: () => { setDrawing(true); $('chatInput').focus(); } },
-    { icon: 'screen', text: 'Сделать на компьютере', note: 'Откроет программы и нажмёт кнопки', run: () => { const t = $('chatInput'); t.value = t.value || 'Сделай на моём компьютере: '; grow(t); t.focus(); } },
+    { icon: 'film', text: 'Снять видео', note: ui.canVideo() ? 'До 12 секунд по описанию' : 'Нужен бесплатный ключ Agnes AI', run: () => (ui.canVideo() ? start('Сними видео: ') : ui.connectVideo()) },
+    { icon: 'doc', text: 'Сделать документ', note: window.desktop ? 'Word, Excel, PowerPoint, PDF' : 'Word, Excel, PowerPoint', run: () => start('Сделай документ: ') },
+    window.desktop && { icon: 'globe', text: 'Сделать на сайте', note: 'Откроет, заполнит, соберёт данные', run: () => start('Зайди на сайт ') },
+    { icon: 'screen', text: 'Сделать на компьютере', note: 'Откроет программы и нажмёт кнопки', run: () => start('Сделай на моём компьютере: ') },
   ]);
   $('place').onclick = (e) => { const p = proj(cur()?.project || project); menu(e.currentTarget, [{ icon: 'folder', text: 'Выбрать другую', note: folder || p?.folder, run: () => tryDo(async () => { const f = await pickFolder(); if (f) setFolder(f); }) }, folder && { icon: 'x', text: 'Убрать папку', run: () => setFolder('') }]); };
   $('mode').onclick = (e) => menu(e.currentTarget, [{ head: 'Когда спрашивать разрешение' }, ...Object.entries(MODES).map(([k, [text, ic, note]]) => ({ icon: ic, text, note, on: k === mode, run: () => { mode = k; if (k !== 'all') save('mode', k); if (id) patch(id, { mode: k }); renderChips(); } }))]);
+  $('effort').onclick = (e) => menu(e.currentTarget, [{ head: 'Как отвечать' }, ...Object.entries(EFFORT).map(([k, [text, ic, note]]) => ({ icon: ic, text, note, on: k === effort, run: () => { effort = k; if (!quick) save('effort', k); if (id) patch(id, { effort: k }); renderChips(); } }))]);
   $('draw').onclick = () => setDrawing(false);
   $('size').onclick = () => { const k = Object.keys(SIZES); size = k[(k.indexOf(size) + 1) % k.length]; save('size', size); renderChips(); };
   $('file').onchange = () => { takeAll($('file').files); $('file').value = ''; };
@@ -409,11 +479,12 @@ export function createChat(ui) {
     const text = $('chatInput').value.trim();
     if (active() && !text) return tryDo(() => api(`/api/chats/${id}/stop`, 'POST', {}));
     if (sending || (!text && !photo && !files.length)) return $('chatInput').focus();
+    if (files.some((f) => f.busy)) return toast('Подождите, скан ещё распознаётся');
     if (drawing && !text) return toast(photo ? 'Напишите, что изменить на фото' : 'Опишите картинку');
     sending = true;
     tryDo(async () => {
       try {
-        const body = active() ? { chat: id, text } : { chat: id || undefined, project: id ? undefined : project, text, photo: photo || undefined, files, model: picks.model(), mode, folder: folder || undefined, ...(drawing && { draw: true, size, engine: picks.engine() }) };
+        const body = active() ? { chat: id, text } : { chat: id || undefined, project: id ? undefined : project, text, photo: photo || undefined, files, model: picks.model(), mode, effort, voice: false, folder: folder || undefined, ...(drawing && { draw: true, size, engine: picks.engine() }) };
         const r = await api('/api/send', 'POST', body);
         $('chatInput').value = ''; grow($('chatInput')); photo = null; files = [];
         if (r.chat !== id) await open(r.chat); else { $('chatScroll').scrollTop = 1e9; renderChips(); }
@@ -468,6 +539,7 @@ export function createChat(ui) {
   const source = new EventSource('/api/events');
   source.onmessage = (m) => {
     const e = JSON.parse(m.data);
+    if (e.schedule) return ui.plansChanged();
     if (e.hello) { if (!first) { tryDo(list); if (id) open(id); } first = false; return; }
     if (e.gone) { chats.delete(e.chat); side(); return; }
     if (e.meta) {
@@ -497,6 +569,9 @@ export function createChat(ui) {
   }
   document.addEventListener('keydown', (e) => { if ((e.ctrlKey || e.metaKey) && e.code === 'KeyK') { e.preventDefault(); if (!$('box').open) searchBox(); } });
   return {
+    menu, film, toWav, watch: (f) => { watcher = f; }, lastN: () => log.at(-1)?.n ?? -1, stop: () => { if (active()) api(`/api/chats/${id}/stop`, 'POST', {}).catch(() => {}); },
+    async say(text) { for (let i = 0; i < 25 && active(); i++) await new Promise((r) => setTimeout(r, 120)); const r = await api('/api/send', 'POST', { chat: id || undefined, project: id ? undefined : project, text, model: picks.model(), mode, effort, voice: true }); if (r.chat !== id) await open(r.chat); },
+    quote: (text) => { files = [...files.filter((f) => f.name !== 'Скопированный текст'), { name: 'Скопированный текст', text }]; renderChips(); $('chatInput').focus(); },
     pickFolder, open, search: searchBox, renderSide, renderHead, closePage, kilo, plural, draw: (on) => setDrawing(on), get drawing() { return drawing; }, get id() { return id; },
     modelChanged: (m) => { if (id) patch(id, { model: m }); }, projectBox, start: async () => { await bring().catch(() => {}); await list(); }, files: () => $('file').click(), folder: () => tryDo(async () => { const f = await pickFolder(); if (f) setFolder(f); }),
   };
