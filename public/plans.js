@@ -118,8 +118,8 @@ export function createPlans(ui) {
   // ---------- программа ----------
   async function app(box) {
     let s = await window.desktop.settings();
-    const line = (name, title, text) => el('div', { className: 'item' }, el('div', { className: 'what' }, el('b', { textContent: title }), el('small', { textContent: text })), toggle(s[name], title, async (on) => { s = await window.desktop.settings({ [name]: on }); if (name === 'hotkey' && on && !s.hotkeyOk) toast('Ctrl+Shift+Пробел занят другой программой'); }));
-    box.replaceChildren(line('tray', 'Оставаться у часов', 'Закрытое окно прячется к часам, дела по расписанию продолжают работать'), line('hotkey', 'Быстрый вопрос', 'Ctrl+Shift+Пробел открывает маленькое окно поверх любой программы'), line('autostart', 'Запускать вместе с Windows', 'Тихо, без окна, чтобы расписание не пропускало дела'));
+    const line = (name, title, text) => el('div', { className: 'item' }, el('div', { className: 'what' }, el('b', { textContent: title }), el('small', { textContent: text })), toggle(s[name], title, async (on) => { s = await window.desktop.settings({ [name]: on }); if (name === 'hotkey' && on && !s.hotkeyOk) toast('Ctrl+Shift+Пробел занят другой программой'); if (name === 'discord' && on) setTimeout(async () => { const d = (await window.desktop.settings()).discordState; toast(d?.ready ? 'Готово, посмотрите свой профиль в Discord' : d?.error || 'Откройте Discord, и показ включится сам'); }, 2500); }));
+    box.replaceChildren(line('tray', 'Оставаться у часов', 'Закрытое окно прячется к часам, дела по расписанию продолжают работать'), line('hotkey', 'Быстрый вопрос', 'Ctrl+Shift+Пробел открывает маленькое окно поверх любой программы'), line('autostart', 'Запускать вместе с Windows', 'Тихо, без окна, чтобы расписание не пропускало дела'), s.discordState ? line('discord', 'Показывать в Discord', 'В профиле видно, чем занята программа и какая модель. Темы и тексты чатов не показываются') : '');
   }
   return { load, render, form, phone, app, toggle, show: () => { render(); tryDo(load); } };
 }

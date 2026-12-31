@@ -17,6 +17,8 @@ async function shot(html, w, h) {
 }
 app.on('window-all-closed', () => {});
 app.whenReady().then(async () => {
+  // Картинка для профиля Discord: electron make-icons.mjs discord
+  if (process.argv.includes('discord')) { fs.writeFileSync(path.join(import.meta.dirname, '..', 'docs', 'discord.png'), await shot(page(`<div style="width:512px;height:512px;display:flex;align-items:center;justify-content:center;background:radial-gradient(circle at 25% 15%,#8d74ff,#5b3df0 45%,#2a1c7a)">${logo(300)}</div>`), 512, 512)); return app.exit(0); }
   const sizes = [16, 24, 32, 48, 64, 128, 256];
   const big = await shot(page(logo(256)), 256, 256);
   const { nativeImage } = await import('electron');

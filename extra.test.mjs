@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
 import zlib from 'node:zlib';
+import net from 'node:net';
 import crypto from 'node:crypto';
 import { createChats } from './chats.mjs';
 import { docx, xlsx, pptx, html } from './office.mjs';
@@ -13,6 +14,7 @@ import { checkWhen, createSchedule, nextRun, whenText } from './schedule.mjs';
 import { createPhone } from './phone.mjs';
 import { createVideos } from './video.mjs';
 import { sentences } from './public/voice.js';
+import { createDiscord, createStory } from './desktop/discord.mjs';
 
 const dir = fs.realpathSync(fs.mkdtempSync(path.join(import.meta.dirname, '.test-')));
 test.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -131,6 +133,23 @@ test('видео: ждёт готовности, сохраняет файл, н
   assert.equal(sent.seconds, '12'); assert.deepEqual(stages[0], ['Снимаем', 0.4]); assert.ok(fs.existsSync(v.file(r.file))); assert.equal(v.file('../keys.json'), null);
   body = Buffer.from('<html>ошибка</html>'); await assert.rejects(v.make({ prompt: 'x' }, new AbortController().signal), /не видео/);
   assert.ok(v.remove(r.id)); assert.equal(v.list().length, 0);
+});
+test('Discord: показывает занятие без личного, закрывается, переживает перезапуск Discord', async () => {
+  const name = `\\\\?\\pipe\\rafferty-test-${crypto.randomUUID()}`; const got = []; const conns = [];
+  const frame = (op, o) => { const b = Buffer.from(JSON.stringify(o)); const h = Buffer.alloc(8); h.writeInt32LE(op, 0); h.writeInt32LE(b.length, 4); return Buffer.concat([h, b]); };
+  const fake = net.createServer((c) => { conns.push(c); c.on('error', () => {}); c.on('data', (d) => { for (let at = 0; at < d.length;) { const n = d.readInt32LE(at + 4); const m = JSON.parse(d.subarray(at + 8, at + 8 + n)); got.push([d.readInt32LE(at), m]); if (m.client_id) { const r = frame(1, { cmd: 'DISPATCH', evt: 'READY' }); c.write(r.subarray(0, 5)); setTimeout(() => c.write(r.subarray(5)), 10); } at += 8 + n; } }); });
+  await new Promise((r) => fake.listen(name + '-1', r)); // нулевой канал занят другой копией, берём следующий
+  const story = createStory(); const d = createDiscord({ id: '123', pipe: (n) => `${name}-${n}`, gap: 30, retry: 60 });
+  const until = async (f) => { for (let i = 0; i < 200 && !f(); i++) await new Promise((r) => setTimeout(r, 10)); assert.ok(f()); };
+  story.take({ chat: 'a', meta: { status: 'working', title: 'Секретная тема', folder: 'C:/личное' } }); story.take({ chat: 'a', item: { type: 'step', tool: 'draw_image', args: { prompt: 'тайна' } } }); story.take({ chat: 'a', item: { type: 'text', text: 'личный ответ', via: 'nvidia/qwen/qwen4-35b-a3b' } });
+  d.set(story.activity().show); d.turn(true);
+  await until(() => got.length === 2);
+  const a = got[1][1].args.activity; assert.equal(a.details, 'Рисует картинку'); assert.equal(a.state, 'Модель Qwen4 35B A3B'); assert.match(a.assets.large_image, /discord\/draw\.gif/);
+  for (const f of [...fs.readFileSync(path.join(import.meta.dirname, 'desktop/discord.mjs'), 'utf8').match(/const SCENE = \{(.+?)\};/)[1].matchAll(/: '(\w+)'/g)].map((m) => m[1]).concat('idle', 'think')) assert.ok(fs.existsSync(path.join(import.meta.dirname, 'docs/discord', `${f}.gif`)), f); assert.ok(!/Секретн|тайна|личн/.test(JSON.stringify(got)));
+  d.set(story.activity().show); await new Promise((r) => setTimeout(r, 60)); assert.equal(got.length, 2); // то же самое не шлём
+  story.take({ chat: 'a', meta: { status: 'idle' } }); assert.ok(story.activity().idle);
+  conns[0].destroy(); await until(() => got.length === 4); // сам подключился снова
+  d.turn(false); await until(() => conns[1].destroyed); fake.close();
 });
 test('речь делится на предложения, незаконченное ждёт', () => {
   assert.deepEqual(sentences('Привет! Как дела', false), { out: ['Привет!'], at: 7 });

@@ -95,7 +95,7 @@ export function createChats({ dataDir, readJson, writeJson, think, images, makeS
   function wake(c) { Object.defineProperties(c, Object.fromEntries(Object.entries({ status: 'idle', ctrl: null, inbox: [], pending: null, granted: new Set(), jobs: new Map(), state: null, tainted: false, via: '' }).map(([k, value]) => [k, { value, writable: true, enumerable: false }]))); return c; }
   const save = (c) => { const f = path.join(CHATS, `${c.id}.json`); fs.writeFileSync(`${f}.tmp`, JSON.stringify(c)); fs.renameSync(`${f}.tmp`, f); };
   const emit = (c, e) => events.emit('event', { chat: c.id, ...e });
-  const meta = (c) => ({ id: c.id, title: c.title, created: c.created, updated: c.updated, pinned: c.pinned, project: c.project, model: c.model, mode: c.mode, folder: c.folder, status: c.status, tokens: c.tokens, plan: c.plan, undo: c.undo.length, files: c.use.files, effort: c.effort || 'normal', from: c.from || '' });
+  const meta = (c) => ({ id: c.id, title: c.title, created: c.created, updated: c.updated, pinned: c.pinned, project: c.project, model: c.model, mode: c.mode, folder: c.folder, status: c.status, tokens: c.tokens, plan: c.plan, undo: c.undo.length, files: c.use.files, effort: c.effort || 'normal', from: c.from || '', voice: Boolean(c.voice) });
   const touch = (c) => emit(c, { meta: meta(c) });
   const busy = (c) => c.status !== 'idle';
   const add = (c, i) => { const item = { n: c.next++, at: Date.now(), ...i }; c.log.push(item); emit(c, { item }); return item; };

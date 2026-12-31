@@ -182,7 +182,8 @@ function patchMd(box, text) {
   });
   while (box.children.length > next.length) box.lastChild.remove();
 }
-const throttled = (fn) => { let q = false; return () => { if (!q) { q = true; requestAnimationFrame(() => { q = false; fn(); }); } }; };
+// В свёрнутом окне кадров нет, а ответ и разговор голосом должны идти дальше: подстраховываемся таймером
+const throttled = (fn) => { let q = 0; return () => { if (q) return; const run = () => { if (!q) return; clearTimeout(q); q = 0; fn(); }; q = setTimeout(run, 300); requestAnimationFrame(run); }; };
 
 // ---------- запрос к модели ----------
 async function ask(useModel, messages, msg, onChange, signal) {

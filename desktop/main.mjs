@@ -5,6 +5,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { createUpdater } from './updater.mjs';
 import { createBrowser } from './browser.mjs';
+import { createDiscord, createStory } from './discord.mjs';
 
 const HERE = import.meta.dirname;
 app.setName('Rafferty AI');
@@ -22,7 +23,11 @@ let quick;
 let surf;
 let quitting = false; // закрытие окна прячет программу к часам, а это настоящий выход
 const HOTKEY = 'Control+Shift+Space';
-const prefs = { tray: true, hotkey: true, autostart: false, told: false };
+const prefs = { tray: true, hotkey: true, autostart: false, discord: false, told: false };
+const discord = createDiscord();
+const story = createStory();
+// Окно спрятано и дел нет: в профиле не висим
+const tell = () => { const a = story.activity(); discord.set(win && !win.isDestroyed() && !win.isVisible() && a.idle ? null : a.show); };
 const prefsFile = () => path.join(app.getPath('userData'), 'desktop.json');
 const keep = () => { fs.mkdirSync(app.getPath('userData'), { recursive: true }); fs.writeFileSync(prefsFile(), JSON.stringify(prefs)); };
 let leaving = false; // Windows выключается: установку не начинаем
@@ -91,9 +96,9 @@ async function start() {
   });
   ipcMain.handle('settings', (e, patch) => {
     if (!own(e)) return null;
-    for (const k of ['tray', 'hotkey', 'autostart']) if (typeof patch?.[k] === 'boolean') prefs[k] = patch[k];
+    for (const k of ['tray', 'hotkey', 'autostart', 'discord']) if (typeof patch?.[k] === 'boolean') prefs[k] = patch[k];
     if (patch) { keep(); apply(); }
-    return { ...prefs, hotkeyOk: !prefs.hotkey || globalShortcut.isRegistered(HOTKEY) };
+    return { ...prefs, hotkeyOk: !prefs.hotkey || globalShortcut.isRegistered(HOTKEY), discordState: discord.available ? discord.state() : null };
   });
   ipcMain.on('quick-size', (e, h) => { if (e.sender === quick?.webContents) quick.setBounds({ height: Math.max(120, Math.min(640, Math.round(Number(h) || 0))) }); });
   ipcMain.on('quick-hide', (e) => { if (e.sender === quick?.webContents) quick.hide(); });
@@ -104,6 +109,8 @@ async function start() {
   apply();
   globalShortcut.register('Control+Alt+Q', () => chats.stopWork());
   chats.events.on('screen', (on) => { holding = on; watch(on); });
+  chats.events.on('event', (e) => { story.take(e); tell(); });
+  win.on('show', tell); win.on('hide', tell); tell();
   // Долгое дело закончилось, а окно свёрнуто или закрыто другим: сообщаем
   const states = new Map();
   chats.events.on('event', (e) => {
@@ -179,7 +186,7 @@ function install(relaunch) {
   if (relaunch) { quitting = true; app.quit(); }
 }
 
-app.on('will-quit', () => { tray?.destroy(); chats?.stopAll(); finish(); globalShortcut.unregisterAll(); install(false); });
+app.on('will-quit', () => { discord.turn(false); tray?.destroy(); chats?.stopAll(); finish(); globalShortcut.unregisterAll(); install(false); });
 app.on('window-all-closed', () => app.quit());
 app.on('before-quit', () => { quitting = true; });
 
@@ -188,6 +195,7 @@ const front = () => { if (!win || win.isDestroyed()) return; if (win.isMinimized
 function apply() {
   if (globalShortcut.isRegistered(HOTKEY)) globalShortcut.unregister(HOTKEY);
   if (prefs.hotkey) globalShortcut.register(HOTKEY, toggleQuick);
+  discord.turn(prefs.discord);
   if (app.isPackaged && !process.env.RAFFERTY_HOME) app.setLoginItemSettings({ openAtLogin: prefs.autostart, args: ['--hidden'] });
 }
 function makeTray() {
