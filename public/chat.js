@@ -156,6 +156,7 @@ export function createChat(ui) {
     n.append(md);
     if (!i.live && !i.step) n.append(el('div', { className: 'acts' }, iconBtn('copy', 'Копировать', (e) => copyText(i.text, e.currentTarget)), iconBtn('sound', 'Прочитать вслух', (e) => speak(i.text, e.currentTarget)), last && !active() && iconBtn('retry', 'Ответить заново', () => retry()),
       i.via && el('span', { className: 'via', title: `Сервис ${provName(split(i.via)[0])}` }, ava(split(i.via)[0], true), [viaName(i.via), i.ms && seconds(i.ms), i.tokens && `${kilo(i.tokens)} токенов`].filter(Boolean).join(', '))));
+    if (i.weak && !i.live && !i.step) n.append(el('p', { className: 'simple' }, 'Сильные модели были недоступны, ответила модель попроще. Важное лучше перепроверить.'));
     return n;
   }
   function userNode(i) {

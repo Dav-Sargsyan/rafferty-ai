@@ -509,7 +509,7 @@ function connectBox(p) {
     try {
       const r = await api(`/api/keys/${p.id}`, 'PUT', Object.fromEntries(new FormData(form)));
       closeBox();
-      toast(r.checked ? `${p.name} подключён` : `${p.name}: ключ сохранён, проверится при первом вопросе`);
+      toast(r.closed ? `${p.name}: ключ сохранён, но сервис не пускает из вашей страны. Откройте вкладку «Доступ»` : r.checked ? `${p.name} подключён` : `${p.name}: ключ сохранён, проверится при первом вопросе`);
       await refresh();
     } catch (err) { note.className = 'bad'; note.textContent = err.message; ok.disabled = false; }
   };
@@ -525,8 +525,8 @@ function sourceRow(p) {
   const mark = wait ? el('span', { className: 'on-mark wait', title: p.pause.reason, textContent: wait < 60 ? `Пауза ${wait} мин` : `Пауза ${Math.ceil(wait / 60)} ч` }) : el('span', { className: 'on-mark', textContent: 'Работает' });
   return el('div', { className: 'item' }, ava(p.id), el('div', { className: 'what' }, el('b', { textContent: p.name }),
     el('small', { textContent: p.ready && left !== null ? `Осталось ${left} из ${q.limit} ${q.per === 'month' ? 'в этом месяце' : 'на сегодня'}` : p.limit }),
-    p.trains && el('small', { textContent: 'Может учиться на ваших сообщениях' }), p.error && el('small', { className: 'bad', textContent: p.error }), bar),
-  p.ready && !p.error && mark, !p.noKey && (p.keyHint || p.base ? iconBtn('gear', `Настроить ${p.name}`, () => connectBox(p)) : p.keyless ? '' : btn('Подключить', () => connectBox(p), RECOMMENDED.includes(p.id) ? 'main' : '')));
+    p.trains && el('small', { textContent: 'Может учиться на ваших сообщениях' }), p.error && !p.closed && el('small', { className: 'bad', textContent: p.error }), p.closed && el('small', { className: 'slow', textContent: 'Не пускает из вашей страны или сети. «Авто» обходит его стороной' }), p.viaProxy && !p.closed && el('small', { textContent: 'Открывается через ваш прокси' }), bar),
+  p.closed ? btn('Открыть доступ', () => { hubTab = 'net'; renderHub(); enter($('hubBody')); }) : p.ready && !p.error && mark, !p.noKey && (p.keyHint || p.base ? iconBtn('gear', `Настроить ${p.name}`, () => connectBox(p)) : p.keyless ? '' : btn('Подключить', () => connectBox(p), RECOMMENDED.includes(p.id) ? 'main' : '')));
 }
 const engineRow = (e) => el('div', { className: 'item' }, ava(e.id), el('div', { className: 'what' }, el('b', { textContent: e.name }), el('small', { textContent: `${e.where}. ${e.note}` })),
   e.ready ? el('span', { className: 'on-mark', textContent: 'Работает' }) : e.id === 'cloudflare' ? btn('Подключить', () => connectBox(providers.find((p) => p.id === 'cloudflare'))) : btn('Установить', () => { hubTab = 'offline'; show('hub'); }));
@@ -570,7 +570,7 @@ function offlineSection() {
   return out;
 }
 let hubTab = 'services';
-const HUB_TABS = { services: { title: 'Сервисы', icon: 'plug' }, offline: { title: 'Без интернета', icon: 'offline' }, phone: { title: 'Телефон', icon: 'phone' }, memory: { title: 'Память', icon: 'mark' }, about: { title: 'Программа', icon: 'gear' } };
+const HUB_TABS = { services: { title: 'Сервисы', icon: 'plug' }, offline: { title: 'Без интернета', icon: 'offline' }, net: { title: 'Доступ', icon: 'globe' }, phone: { title: 'Телефон', icon: 'phone' }, memory: { title: 'Память', icon: 'mark' }, about: { title: 'Программа', icon: 'gear' } };
 function renderHub() {
   if (['pullName', 'memoryName'].includes(document.activeElement?.id) && $('hub').firstChild) return;
   const page = $('hub');
@@ -585,11 +585,13 @@ function renderHub() {
     offline: offlineSection,
     memory: () => [el('p', { className: 'src-note first', textContent: 'Это Rafferty AI помнит во всех новых чатах. Скажите в чате «запомни…» или добавьте здесь.' }), el('div', { id: 'memory' })],
     phone: () => [el('div', { id: 'phoneBox' })],
+    net: () => [el('div', { id: 'netBox' })],
     about: () => [window.desktop && el('div', { className: 'list', id: 'about' }), window.desktop && el('h2', { textContent: 'Работа в фоне' }), window.desktop && el('div', { className: 'list', id: 'appBox' }), el('h2', { textContent: 'Для других программ' }), el('p', {}, 'Подходят все, кто умеет работать с OpenAI API. Адрес ', el('b', { textContent: `${location.origin}/v1` }), ', модель ', el('b', { textContent: 'auto' }), ', ключ любой.')],
   }[hubTab]();
-  if (hubTab === 'phone' && $('phoneBox')) return;
+  if ((hubTab === 'phone' && $('phoneBox')) || (hubTab === 'net' && $('netBox'))) return;
   $('hubBody').replaceChildren(...body.flat().filter(Boolean));
   if (hubTab === 'phone') tryDo(() => plans.phone($('phoneBox')));
+  if (hubTab === 'net') tryDo(() => plans.access($('netBox'), refresh));
   if ($('appBox')) tryDo(() => plans.app($('appBox')));
   if (hubTab === 'about') renderAbout();
   if (hubTab === 'memory') renderMemory();
@@ -701,7 +703,7 @@ const chat = createChat({
   canVideo: () => pictures.canVideo, connectVideo: () => { const p = providers.find((x) => x.id === 'agnes'); if (p) connectBox(p); }, plansChanged: () => tryDo(plans.load), quick: QUICK,
 });
 const voice = createVoice({ el, icon, iconBtn, btn, toast, toWav: chat.toWav, chat });
-const plans = createPlans({ $, el, icon, iconBtn, btn, api, toast, tryDo, openBox, closeBox, confirmBox, menu: chat.menu, chat, enter });
+const plans = createPlans({ $, el, ava, icon, iconBtn, btn, api, toast, tryDo, openBox, closeBox, confirmBox, menu: chat.menu, chat, enter });
 $('talk').onclick = () => { if (view !== 'chat') show('chat'); voice.open(); };
 function show(name) {
   const changed = view !== name;

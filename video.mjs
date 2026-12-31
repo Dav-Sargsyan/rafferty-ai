@@ -2,9 +2,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { get as viaNet } from './net.mjs';
 
 const BASE = 'https://apihub.agnes-ai.com';
-export function createVideos({ dataDir, getKey, translate, readJson, writeJson, get = fetch }) {
+export function createVideos({ dataDir, getKey, translate, readJson, writeJson, get = viaNet }) {
   const dir = path.join(dataDir, 'videos');
   fs.mkdirSync(dir, { recursive: true });
   let saved = readJson('videos.json', []);

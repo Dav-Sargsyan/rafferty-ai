@@ -2,6 +2,8 @@
 // Artificial Analysis (ум) и Design Arena (код). Где общего балла нет, оцениваем его
 // по смежным тестам: насколько они связаны с общим баллом у остальных моделей.
 
+import { get } from './net.mjs';
+
 const CODE_TESTS = ['codecategories', 'website', 'webapps', 'fullstack'];
 const PROXIES = ['healthcare_and_medical_index', 'finance_and_accounting_index', 'cyber_index', 'multilingual_index'];
 
@@ -67,7 +69,7 @@ export async function loadScores(cache) {
   if (Date.now() < next) return scores;
   loading ??= (async () => {
     try {
-      const res = await fetch('https://openrouter.ai/api/v1/models', { signal: AbortSignal.timeout(12_000) });
+      const res = await get('https://openrouter.ai/api/v1/models', { signal: AbortSignal.timeout(12_000) });
       const fresh = buildScores((await res.json()).data);
       if (!fresh.length) throw new Error('пусто');
       scores = new Map(fresh);

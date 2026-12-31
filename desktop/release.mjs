@@ -19,7 +19,7 @@ if (version !== pkg.version && !newer(version, pkg.version)) stop(`Версия 
 if (out('git', ['status', '--porcelain'])) stop('Сначала сохраните изменения: git add и git commit');
 if (out('git', ['tag', '-l', `v${version}`])) stop(`Выпуск v${version} уже есть`);
 
-run('node', ['--test', '--test-timeout=20000', 'test.mjs', 'chats.test.mjs', 'extra.test.mjs', 'desktop/updater.test.mjs']);
+run('node', ['--test', '--test-timeout=20000', 'test.mjs', 'chats.test.mjs', 'extra.test.mjs', 'route.test.mjs', 'desktop/updater.test.mjs']);
 if (version !== pkg.version) {
   fs.writeFileSync(pkgFile, `${JSON.stringify({ ...pkg, version }, null, 2)}\n`);
   run('git', ['commit', '-am', `Версия ${version}`]);

@@ -1,12 +1,13 @@
 // Поиск в интернете и чтение страниц
 import dns from 'node:dns/promises';
 import net from 'node:net';
+import { get } from './net.mjs';
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) RaffertyAI/1.0';
 const plain = (s) => s.replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#(x?)([0-9a-f]+);/gi, (_, x, n) => { try { return String.fromCodePoint(parseInt(n, x ? 16 : 10)); } catch { return ''; } }).replace(/[ \t]+/g, ' ').trim();
 
 export async function searchWeb(query, signal) {
-  const res = await fetch(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`, { headers: { 'user-agent': UA, 'accept-language': 'ru,en;q=0.8' }, signal: AbortSignal.any([signal, AbortSignal.timeout(12_000)]) });
+  const res = await get(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`, { headers: { 'user-agent': UA, 'accept-language': 'ru,en;q=0.8' }, signal: AbortSignal.any([signal, AbortSignal.timeout(12_000)]) });
   const html = await res.text();
   const out = [];
   for (const part of html.split(/class="result results_links/).slice(1)) {
@@ -42,7 +43,7 @@ export async function readPage(url, signal) {
   let res;
   for (let hop = 0; ; hop++) {
     next = await checkUrl(next);
-    res = await fetch(next, { redirect: 'manual', headers: { 'user-agent': UA, 'accept-language': 'ru,en;q=0.8' }, signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]) });
+    res = await get(next, { redirect: 'manual', headers: { 'user-agent': UA, 'accept-language': 'ru,en;q=0.8' }, signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]) });
     const to = res.status >= 300 && res.status < 400 && res.headers.get('location');
     if (!to) break;
     if (hop === 5) throw new Error('Too many redirects');

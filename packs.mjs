@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { get } from './net.mjs';
 import { execFile } from 'node:child_process';
 
 const HF = 'https://huggingface.co';
@@ -43,7 +44,7 @@ export function createPacks(DIR, packs = PACKS, unzip = unzipWithWindows) {
       try {
         job.stage = 'Скачиваем';
         const have = sizeOf(part);
-        const res = await fetch(f.url, { headers: have ? { range: `bytes=${have}-` } : {}, signal: job.ctrl.signal });
+        const res = await get(f.url, { headers: have ? { range: `bytes=${have}-` } : {}, signal: job.ctrl.signal });
         if (res.status !== 416) {
           if (!res.ok) throw new Error(`сайт ответил ошибкой ${res.status}`);
           const out = fs.createWriteStream(part, { flags: res.status === 206 ? 'a' : 'w' });

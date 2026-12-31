@@ -115,11 +115,41 @@ export function createPlans(ui) {
     paint();
   }
 
+  // ---------- доступ к сервисам ----------
+  let checked = null; // последняя проверка живёт, пока открыта программа
+  async function access(box, refresh) {
+    let s = await api('/api/net'); let typing = false; let looking = false;
+    const save = async (b) => { s = await api('/api/net', 'POST', b); typing = false; checked = null; paint(); refresh(); };
+    const HOW = { open: ['', 'Открывается'], proxy: ['', 'Через прокси'], closed: ['wait', 'Не пускает'], broken: ['wait', 'Сбой у сервиса'], lost: ['wait', 'Нет связи'] };
+    const look = async () => { looking = true; paint(); try { checked = await api('/api/net/check', 'POST', {}); } catch (e) { toast(e.message); } looking = false; paint(); refresh(); };
+    function paint() {
+      const way = (mode, title, text) => { const on = typing ? mode === 'own' : s.mode === mode; return el('button', { type: 'button', role: 'radio', ariaChecked: String(on), className: 'way', onclick: () => { if (mode === 'own' && !s.own) { typing = true; paint(); box.querySelector('#proxyField').focus(); } else if (on) { if (typing) { typing = false; paint(); } } else tryDo(() => save({ mode })); } }, el('i'), el('span', { className: 'what' }, el('b', { textContent: title }), el('small', { textContent: text }))); };
+      const out = [el('p', { className: 'src-note first', textContent: 'Некоторые сервисы не пускают из России и ещё ряда стран, а часть не открывается у провайдера. Без них программа тоже работает: «Авто» берёт тех, кто доступен. Чтобы вернуть остальных, нужен VPN или прокси.' }),
+        el('div', { className: 'list', role: 'radiogroup', ariaLabel: 'Как выходить в интернет' },
+          way('auto', 'Как в Windows', s.system ? `Сейчас в Windows включён прокси ${s.system}, программа идёт через него` : 'Включите VPN, и программа подхватит его сама'),
+          way('own', 'Через свой прокси', s.own ? `${s.own}. Только для сервисов, которые сами не открываются` : 'Только для сервисов, которые сами не открываются'),
+          way('off', 'Всегда напрямую', 'Не использовать прокси, даже если он включён в Windows'))];
+      if (typing || s.mode === 'own') {
+        const field = el('input', { id: 'proxyField', placeholder: 'socks5://127.0.0.1:1080 или http://логин:пароль@адрес:порт', ariaLabel: 'Адрес прокси', autocomplete: 'off', spellcheck: false });
+        const ok = el('button', { type: 'submit', className: 'btn main', textContent: s.own ? 'Заменить' : 'Подключить' }); const note = el('p', { className: 'src-note', textContent: 'Адрес хранится на этом компьютере вместе с ключами. Прокси видит, к каким сервисам вы обращаетесь, но не вашу переписку.' });
+        out.push(el('form', { className: 'more', onsubmit: async (e) => { e.preventDefault(); if (!field.value.trim()) return field.focus(); ok.disabled = true; note.className = 'src-note'; note.textContent = 'Проверяем прокси…'; try { await save({ mode: 'own', url: field.value.trim() }); toast('Прокси подключён'); look(); } catch (x) { ok.disabled = false; note.className = 'src-note bad'; note.textContent = x.message; } } }, field, ok, s.own && btn('Удалить', () => tryDo(() => save({ mode: 'auto', url: '' })))), note);
+      }
+      const row = (x) => el('div', { className: 'item' }, ui.ava(x.id), el('div', { className: 'what' }, el('b', { textContent: x.name })), el('span', { className: `on-mark ${HOW[x.how][0]}`, textContent: HOW[x.how][1] }));
+      const good = checked?.filter((x) => ['open', 'proxy'].includes(x.how)).length;
+      out.push(el('div', { className: 'head-row' }, el('h2', { textContent: 'Кто открывается' }), btn(looking ? 'Проверяем…' : checked ? 'Проверить ещё раз' : 'Проверить', look)), el('p', { textContent: checked ? `Открываются ${good} из ${checked.length}.` : 'Проверка занимает до 15 секунд и не тратит лимиты.' }));
+      out.at(-2).querySelector('.btn').disabled = looking;
+      if (checked) out.push(el('div', { className: `list${looking ? ' off' : ''}` }, [...checked].sort((a, b) => ['open', 'proxy'].includes(a.how) - ['open', 'proxy'].includes(b.how)).map(row)));
+      out.push(el('p', { className: 'src-note', textContent: 'У сервисов есть свои правила о странах. Если страна не поддерживается, сервис может отключить ключ даже при работе через VPN.' }));
+      box.replaceChildren(...out);
+    }
+    paint();
+  }
+
   // ---------- программа ----------
   async function app(box) {
     let s = await window.desktop.settings();
     const line = (name, title, text) => el('div', { className: 'item' }, el('div', { className: 'what' }, el('b', { textContent: title }), el('small', { textContent: text })), toggle(s[name], title, async (on) => { s = await window.desktop.settings({ [name]: on }); if (name === 'hotkey' && on && !s.hotkeyOk) toast('Ctrl+Shift+Пробел занят другой программой'); if (name === 'discord' && on) setTimeout(async () => { const d = (await window.desktop.settings()).discordState; toast(d?.ready ? 'Готово, посмотрите свой профиль в Discord' : d?.error || 'Откройте Discord, и показ включится сам'); }, 2500); }));
     box.replaceChildren(line('tray', 'Оставаться у часов', 'Закрытое окно прячется к часам, дела по расписанию продолжают работать'), line('hotkey', 'Быстрый вопрос', 'Ctrl+Shift+Пробел открывает маленькое окно поверх любой программы'), line('autostart', 'Запускать вместе с Windows', 'Тихо, без окна, чтобы расписание не пропускало дела'), s.discordState ? line('discord', 'Показывать в Discord', 'В профиле видно, чем занята программа и какая модель. Темы и тексты чатов не показываются') : '');
   }
-  return { load, render, form, phone, app, toggle, show: () => { render(); tryDo(load); } };
+  return { load, render, form, phone, access, app, toggle, show: () => { render(); tryDo(load); } };
 }

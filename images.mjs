@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { get } from './net.mjs';
 import { installed, drawLocal } from './offline.mjs';
 
 const HORDE = 'https://aihorde.net/api/v2';
@@ -32,7 +33,7 @@ export function createImages({ dataDir, getKey, translate, readJson, writeJson }
     async cloudflare({ prompt }, report, signal) {
       report('Рисуем', null);
       const k = getKey('cloudflare');
-      const r = await fetch(`https://api.cloudflare.com/client/v4/accounts/${k.account}/ai/run/@cf/black-forest-labs/flux-1-schnell`, {
+      const r = await get(`https://api.cloudflare.com/client/v4/accounts/${k.account}/ai/run/@cf/black-forest-labs/flux-1-schnell`, {
         method: 'POST', signal: AbortSignal.any([signal, AbortSignal.timeout(90_000)]),
         headers: { authorization: `Bearer ${k.key}`, 'content-type': 'application/json' }, body: JSON.stringify({ prompt: await translate(prompt), steps: 6 }),
       });
@@ -42,7 +43,7 @@ export function createImages({ dataDir, getKey, translate, readJson, writeJson }
     },
     async agnes({ prompt, size, reference }, report, signal) {
       report('Рисуем', null);
-      const r = await fetch('https://apihub.agnes-ai.com/v1/images/generations', {
+      const r = await get('https://apihub.agnes-ai.com/v1/images/generations', {
         method: 'POST', signal: AbortSignal.any([signal, AbortSignal.timeout(120_000)]), headers: { authorization: `Bearer ${getKey('agnes').key}`, 'content-type': 'application/json' },
         body: JSON.stringify({ model: 'agnes-image-2.0-flash', prompt: await translate(prompt), size: { square: '1024x1024', wide: '1024x768', tall: '768x1024' }[size], ...(reference ? { extra_body: { image: [reference], response_format: 'b64_json' } } : { return_base64: true }) }),
       });
@@ -51,12 +52,12 @@ export function createImages({ dataDir, getKey, translate, readJson, writeJson }
       if (!r.ok || !g) throw new Error(j.error?.message || `Ошибка ${r.status}`);
       if (g.b64_json) return Buffer.from(g.b64_json, 'base64');
       if (!/^https:\/\//.test(g.url || '')) throw new Error('Сервис не отдал картинку');
-      return Buffer.from(await (await fetch(g.url, { signal })).arrayBuffer());
+      return Buffer.from(await (await get(g.url, { signal })).arrayBuffer());
     },
     async horde({ prompt, size }, report, signal) {
       report('Встаём в очередь', null);
       const [width, height] = SIZES.horde[size];
-      const r = await fetch(`${HORDE}/generate/async`, {
+      const r = await get(`${HORDE}/generate/async`, {
         method: 'POST', headers: HORDE_HEADERS, signal,
         body: JSON.stringify({
           prompt: await translate(prompt), nsfw: false, censor_nsfw: true, r2: false, shared: false, allow_downgrade: true,
@@ -66,19 +67,19 @@ export function createImages({ dataDir, getKey, translate, readJson, writeJson }
       });
       const j = await r.json();
       if (!r.ok) throw new Error(/anonymous/i.test(j.message) ? 'сейчас слишком много желающих, попробуйте позже' : j.message || `Ошибка ${r.status}`);
-      const cancel = () => fetch(`${HORDE}/generate/status/${j.id}`, { method: 'DELETE', headers: HORDE_HEADERS }).catch(() => {});
+      const cancel = () => get(`${HORDE}/generate/status/${j.id}`, { method: 'DELETE', headers: HORDE_HEADERS }).catch(() => {});
       const deadline = Date.now() + 15 * 60_000;
       for (;;) {
         await new Promise((ok) => setTimeout(ok, 4000));
         if (signal.aborted) { await cancel(); throw new Error('Отменено'); }
-        const s = await (await fetch(`${HORDE}/generate/check/${j.id}`, { headers: HORDE_HEADERS })).json();
+        const s = await (await get(`${HORDE}/generate/check/${j.id}`, { headers: HORDE_HEADERS })).json();
         if (s.faulted || s.is_possible === false) throw new Error('Сейчас некому нарисовать, попробуйте позже');
         if (s.done) break;
         if (Date.now() > deadline) { await cancel(); throw new Error('Очередь слишком длинная'); }
         const wait = s.wait_time > 60 ? `около ${Math.ceil(s.wait_time / 60)} мин` : 'меньше минуты';
         report(s.processing ? 'Рисуем' : `В очереди, ${wait}`, null);
       }
-      const done = await (await fetch(`${HORDE}/generate/status/${j.id}`, { headers: HORDE_HEADERS })).json();
+      const done = await (await get(`${HORDE}/generate/status/${j.id}`, { headers: HORDE_HEADERS })).json();
       const g = done.generations?.[0];
       if (!g?.img || g.censored) throw new Error('Сервис не отдал картинку');
       return Buffer.from(g.img, 'base64');

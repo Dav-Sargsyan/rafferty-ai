@@ -382,7 +382,7 @@ export function createChats({ dataDir, readJson, writeJson, think, images, makeS
     try {
       const at = c.messages.findLastIndex((m) => m.role === 'user' && m.content !== '(a screenshot was here)' && !(Array.isArray(m.content) && m.content.some((x) => x.type === 'shot')));
       const q = c.messages[at]; const proof = c.messages.slice(at + 1).filter((m) => m.role === 'tool').map((m) => cut(m.content, 2500)).join('\n---\n');
-      const { message, via } = await think({ kind: 'check', chat: c.id, tools: [], model: 'auto', avoid: c.via, signal: c.ctrl.signal, messages: [
+      const { message, via } = await think({ kind: 'check', chat: c.id, tools: [], model: 'auto', deep: true, avoid: c.via, signal: c.ctrl.signal, messages: [
         { role: 'system', content: `You check another assistant's answer. Look for factual mistakes, wrong logic or calculations, missed parts of the request, claims without support. Do not nitpick style. ${RULES} Reply only with JSON: {"ok":true} or {"ok":false,"problems":["short concrete problem in the language of the user"]}` },
         { role: 'user', content: `Request:\n${typeof q.content === 'string' ? cut(q.content, 12_000) : q.content.find((x) => x.text)?.text}\n\nWhat tools returned:\n${cut(proof, 14_000) || '(no tools were used)'}\n\nAnswer to check:\n${cut(answer, 14_000)}` }] });
       const j = JSON.parse(/\{[\s\S]*\}/.exec(message.content)?.[0] || '{}');
@@ -454,6 +454,7 @@ export function createChats({ dataDir, readJson, writeJson, think, images, makeS
     c.ctrl = new AbortController();
     const { signal } = c.ctrl;
     c.granted.clear(); c.via = '';
+    const again = c.again || ''; delete c.again;
     let checked = c.effort !== 'best' || c.voice;
     setStatus(c, 'working');
     try {
@@ -466,7 +467,7 @@ export function createChats({ dataDir, readJson, writeJson, think, images, makeS
         const speak = (key) => (piece) => { if (!piece) return; if (note) { drop(c, note); note = null; } live ??= add(c, { type: 'text', text: '', think: '', live: true }); live[key] += piece; emit(c, { n: live.n, [key]: piece }); };
         let r;
         try {
-          r = await think({ messages: pack(c), retry: () => pack(c, ROOM / 3), small: () => pack(c, 16_000), onNote: (text) => { if (note) change(c, note, { text }); else note = add(c, { type: 'note', text }); }, tools, model: c.model === 'auto' && (c.effort === 'fast' || c.voice) ? 'auto/fast' : c.model, need: c.use.screen || c.use.browser ? 'screen' : c.use.files ? 'agent' : '', prefer: c.via, chat: c.id, kind: i ? 'step' : 'chat', signal, onText: speak('text'), onThink: speak('think'),
+          r = await think({ messages: pack(c), retry: () => pack(c, ROOM / 3), small: () => pack(c, 16_000), onNote: (text) => { if (note) change(c, note, { text }); else note = add(c, { type: 'note', text }); }, tools, model: c.model === 'auto' && (c.effort === 'fast' || c.voice) ? 'auto/fast' : c.model, need: c.use.screen || c.use.browser ? 'screen' : c.use.files ? 'agent' : '', prefer: c.via, other: i ? '' : again, deep: c.effort === 'best' && !c.voice, chat: c.id, kind: i ? 'step' : 'chat', signal, onText: speak('text'), onThink: speak('think'),
             onReset: () => { if (live) { drop(c, live); live = null; } if (draft) { drop(c, draft); draft = null; } },
             onTool: (name, size) => { if (size < 400) return; if (!draft) draft = add(c, { type: 'draft', tool: name, size }); else if (size - draft.size > 250) change(c, draft, { size }); },
             onWait: (s, net) => { const text = net > 1 ? 'Нет связи с интернетом. Пробую снова' : net ? 'Сервис не отвечает. Пробую снова' : `Бесплатные лимиты на паузе. Продолжу через ${s} с`; if (note?.text === text) return; if (note) change(c, note, { text }); else note = add(c, { type: 'note', text }); } });
@@ -476,7 +477,7 @@ export function createChats({ dataDir, readJson, writeJson, think, images, makeS
         c.via = r.via;
         c.tokens.in += r.tokens.in; c.tokens.out += r.tokens.out; c.tokens.n += 1;
         c.messages.push({ role: 'assistant', content: r.message.content || '', ...(calls.length && { tool_calls: calls }) });
-        if (r.message.content?.trim()) { live ??= add(c, { type: 'text', text: '', think: '' }); change(c, live, { text: r.message.content, think: calls.length ? '' : live.think, via: r.via, ms: r.ms, tokens: r.tokens.in + r.tokens.out, step: Boolean(calls.length) }); } else if (live) drop(c, live);
+        if (r.message.content?.trim()) { live ??= add(c, { type: 'text', text: '', think: '' }); change(c, live, { text: r.message.content, think: calls.length ? '' : live.think, via: r.via, ms: r.ms, ...(r.weak && !calls.length && { weak: true }), tokens: r.tokens.in + r.tokens.out, step: Boolean(calls.length) }); } else if (live) drop(c, live);
         if (!calls.length && !checked && r.message.content?.trim().length > 60 && !c.inbox.length) {
           checked = true;
           const problems = await review(c, r.message.content);
@@ -690,7 +691,9 @@ export function createChats({ dataDir, readJson, writeJson, think, images, makeS
         c.pending = null;
         done({ decision: ['yes', 'all'].includes(b.decision) ? b.decision : 'no', text: String(b.text || '').slice(0, 4000) });
       } else if (action === 'retry') {
+        const was = c.log.findLast((x) => x.type === 'text' && x.via)?.via;
         const i = rewind(c, b.n);
+        if (!b.text) c.again = was;
         if (typeof b.text === 'string' && b.text.trim()) {
           i.text = b.text.trim();
           const m = c.messages[i.m];

@@ -47,6 +47,7 @@ async function start() {
   surf = createBrowser({ icon: path.join(HERE, 'icon.ico') });
   globalThis.raffertyBrowser = surf;
   globalThis.raffertyPrint = print;
+  globalThis.raffertyProxy = (url) => session.defaultSession.resolveProxy(url); // VPN-программы прописывают прокси в Windows
   const core = await import('./server.mjs');
   chats = core.chats;
   finish = core.finish;
