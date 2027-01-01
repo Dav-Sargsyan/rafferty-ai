@@ -28,21 +28,21 @@ function studio() {
   const box = (x, y, w, h, r, color) => { g.fillStyle = color; g.beginPath(); g.roundRect(x, y, w, h, r); g.fill(); };
   const shade = (on) => { g.shadowColor = on ? '#0006' : 'transparent'; g.shadowBlur = on ? 22 : 0; g.shadowOffsetY = on ? 8 : 0; };
   const at = (x, y, k, turn, run) => { g.save(); g.translate(x, y); g.rotate(turn); g.scale(k, k); run(); g.restore(); };
-  const R1 = new Path2D('M6.5 20.5V4h6.2a4.9 4.900 0 0 1 0 9.800H6.5'); const R2 = new Path2D('m12.8 13.8 5.2 6.7');
+  const R1 = new Path2D('M6 27V8h7a5.5 5.5 0 0 1 0 11H6'); const R2 = new Path2D('m12.5 19 6.5 8'); const SPARK = new Path2D('M25.8 1.8c.7 4.2 1.9 5.4 6.1 6.1-4.2.7-5.4 1.9-6.1 6.1-.7-4.2-1.9-5.4-6.1-6.1 4.2-.7 5.4-1.9 6.1-6.1Z');
 
   const SCENES = {
-    // Буква рисует сама себя, точка прыгает на место и делает круг
-    idle: { n: 84, sky: ['#2a1c7a', '#7a5cff', '#c23a78'], draw(t) {
+    // Буква рисует сама себя, искра вспыхивает и поворачивается
+    idle: { n: 84, sky: ['#3a22b0', '#7a5cff', '#a791ff'], draw(t) {
       const grow = ease(span(t, 0.02, 0.26)); const leg = ease(span(t, 0.24, 0.36)); const gone = ease(span(t, 0.92, 1));
       const beat = 1 + 0.035 * Math.sin(span(t, 0.4, 0.9) * TAU * 2);
       g.globalAlpha = 1 - gone;
-      at(S / 2, S / 2, 9.6 * beat * (1 - gone * 0.12), 0, () => {
-        g.translate(-12.6, -12.2); pen('#fff', 2.9);
-        g.setLineDash([45, 60]); g.lineDashOffset = 45 * (1 - grow); if (grow > 0) g.stroke(R1);
-        g.setLineDash([9, 30]); g.lineDashOffset = 9 * (1 - leg); if (leg > 0) g.stroke(R2);
+      at(S / 2, S / 2, 7.4 * beat * (1 - gone * 0.12), 0, () => {
+        g.translate(-17.9, -15.4); pen('#fff', 3.9);
+        g.setLineDash([52, 70]); g.lineDashOffset = 52 * (1 - grow); if (grow > 0) g.stroke(R1);
+        g.setLineDash([11, 30]); g.lineDashOffset = 11 * (1 - leg); if (leg > 0) g.stroke(R2);
         g.setLineDash([]);
         const pop = back(span(t, 0.34, 0.44)); const ride = ease(span(t, 0.5, 0.86)) * TAU;
-        if (t > 0.34) { const cx = 12.6; const cy = 12.2; const dx = 20 - cx; const dy = 5 - cy; const x = cx + dx * Math.cos(ride) - dy * Math.sin(ride); const y = cy + dx * Math.sin(ride) + dy * Math.cos(ride); g.fillStyle = '#ffd24a'; g.beginPath(); g.arc(x, y, Math.max(0, 2.1 * pop), 0, TAU); g.fill(); }
+        if (t > 0.34) { g.translate(25.8, 7.9); g.rotate(ride / 2); const k = Math.max(0, pop) * (1 + 0.25 * Math.sin(ride / 2)); g.scale(k, k); g.translate(-25.8, -7.9); g.fillStyle = '#fff'; g.fill(SPARK); }
       });
       g.globalAlpha = 1;
     } },

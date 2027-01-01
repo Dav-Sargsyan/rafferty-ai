@@ -198,8 +198,9 @@ class Ui {
     shown = target = 0; Arc(0);
     ring.BeginAnimation(UIElement.OpacityProperty, Anim(0, 1, 0.4));
     Get<Ellipse>("RingBack").BeginAnimation(UIElement.OpacityProperty, Anim(0, 1, 0.4));
-    var orbit = new DoubleAnimation(0, -2.6, TimeSpan.FromSeconds(0.8)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever, EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut } };
-    Get<TranslateTransform>("DotMove").BeginAnimation(TranslateTransform.XProperty, orbit);
+    // У искры четыре луча: четверть оборота возвращает её в то же положение
+    var turn = new DoubleAnimation(0, 90, TimeSpan.FromSeconds(1.4)) { RepeatBehavior = RepeatBehavior.Forever, EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut } };
+    Get<RotateTransform>("DotTurn").BeginAnimation(RotateTransform.AngleProperty, turn);
     pulse.Start();
   }
   void Work(bool on) { busy = on; shut.IsEnabled = !on; shut.BeginAnimation(UIElement.OpacityProperty, Anim(null, on ? 0.25 : 1, 0.2)); }
@@ -207,7 +208,7 @@ class Ui {
     target = 1;
     if (tips != null) tips.Stop();
     Work(false);
-    Get<TranslateTransform>("DotMove").BeginAnimation(TranslateTransform.XProperty, null);
+    Get<RotateTransform>("DotTurn").BeginAnimation(RotateTransform.AngleProperty, null);
     Pop(Get<ScaleTransform>("BadgeScale"), 0, 1, 0.5, 0.35);
     Say(head, title); Say(sub, text); Say(foot, "");
     go.Content = button; onGo = then; tune.Visibility = Visibility.Collapsed;

@@ -7,7 +7,7 @@ export const APP_ID = '901796619027095572';
 const PAGE = 'https://github.com/Dav-Sargsyan/rafferty-ai';
 const IMAGES = 'https://raw.githubusercontent.com/Dav-Sargsyan/rafferty-ai/main/docs';
 // Номер в адресе меняем вместе с картинками: Discord надолго запоминает прежние
-const gif = (name) => `${IMAGES}/discord/${name}.gif?v=2`;
+const gif = (name) => `${IMAGES}/discord/${name}.gif?v=3`;
 const SCENE = { 'Ищет в интернете': 'search', 'Работает на сайтах': 'search', 'Рисует картинку': 'draw', 'Снимает видео': 'video', 'Готовит документ': 'doc', 'Планирует дела': 'doc', 'Делает страницу': 'code', 'Работает с файлами': 'code', 'Пишет код': 'code', 'Управляет компьютером': 'screen', 'Разговаривает голосом': 'voice' };
 const GAP = 5000; // Discord не любит частых обновлений
 
@@ -38,7 +38,7 @@ export function createStory(began = Date.now()) {
       const details = !busy ? 'Все ИИ в одном окне' : busy.voice ? 'Разговаривает голосом' : DOING[busy.tool] || 'Думает над ответом';
       return { idle: !busy, show: {
         type: 0, details, ...(via && { state: `Модель ${via}` }), timestamps: { start: Math.floor(began / 1000) },
-        assets: busy ? { large_image: gif(SCENE[details] || 'think'), large_text: details, small_image: `${IMAGES}/discord.png?v=2`, small_text: 'Rafferty AI' } : { large_image: gif('idle'), large_text: 'Rafferty AI' }, buttons: [{ label: 'Скачать Rafferty AI', url: PAGE }], instance: false,
+        assets: busy ? { large_image: gif(SCENE[details] || 'think'), large_text: details, small_image: `${IMAGES}/discord.png?v=3`, small_text: 'Rafferty AI' } : { large_image: gif('idle'), large_text: 'Rafferty AI' }, buttons: [{ label: 'Скачать Rafferty AI', url: PAGE }], instance: false,
       } };
     },
   };

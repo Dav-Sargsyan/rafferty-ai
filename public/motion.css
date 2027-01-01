@@ -1,11 +1,11 @@
 /* Знак Rafferty */
 .brand { display: flex; align-items: center; gap: 9px; }
-.mark { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 8px; background: var(--main); color: var(--on-main); flex: none; }
-.mark svg { width: 18px; height: 18px; stroke-width: 2.7; }
-.mark path { stroke-dasharray: 1; }
-.mark circle { fill: #7a5cff; stroke: none; transform-box: fill-box; transform-origin: center; }
-.mark.big { width: 60px; height: 60px; border-radius: 19px; }
-.mark.big svg { width: 40px; height: 40px; }
+.mark { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 25%; background: radial-gradient(120% 120% at 22% 8%, #a791ff, #6a48f5 46%, #3a22b0); color: #fff; flex: none; }
+.mark svg { width: 100%; height: 100%; stroke-width: 3.9; overflow: visible; }
+.mark path:not(.spark) { stroke-dasharray: 1; }
+.mark .spark { fill: currentColor; stroke: none; transform-box: fill-box; transform-origin: center; }
+.mark.big { width: 64px; height: 64px; }
+/* Искра с четырьмя лучами: четверть оборота возвращает её в то же положение */
 .hello h1 { font: 500 30px/1.25 var(--head); margin: 0; text-wrap: balance; letter-spacing: -.01em; }
 .view.home .hello { display: grid; justify-items: center; gap: 18px; }
 
@@ -226,20 +226,20 @@ details[open] > summary > svg:last-child { transform: rotate(90deg); }
 @keyframes blurin { from { opacity: 0; filter: blur(8px); transform: translateY(8px); } }
 @keyframes word { from { opacity: 0; } }
 @keyframes draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
-@keyframes dotin { 0% { transform: scale(0); } 60% { transform: scale(1.5); } }
+@keyframes dotin { 0% { transform: scale(0) rotate(-90deg); } 60% { transform: scale(1.35); } }
 @keyframes sweep { to { background-position: -200% 0; } }
 @keyframes growbar { from { transform: scaleY(0); } }
 @keyframes drift { 50% { transform: translate(28%, 18%) scale(1.25); } }
 @keyframes drift2 { 50% { transform: translate(-30%, -16%) scale(1.15); } }
 @keyframes reveal { from { filter: blur(26px) saturate(1.6); transform: scale(1.04); opacity: .3; } }
-@keyframes orbit { 50% { transform: translate(-11px, 3px) scale(1.25); } }
+@keyframes twinkle { 50% { transform: rotate(45deg) scale(1.3); } to { transform: rotate(90deg); } }
 @keyframes menuin { from { opacity: 0; transform: scale(.94); } }
 @keyframes ring { from { box-shadow: 0 0 0 0 #d9363680; } to { box-shadow: 0 0 0 14px #d9363600; } }
 
-.enter .mark path { animation: draw .7s cubic-bezier(.6, 0, .2, 1) both; }
-.enter .mark path + path { animation-delay: .35s; animation-duration: .4s; }
-.enter .mark circle { animation: dotin .45s .62s both; }
-.mark:hover circle, .mark.busy circle { animation: orbit 1.2s ease-in-out infinite; }
+.enter .mark path:not(.spark) { animation: draw .7s cubic-bezier(.6, 0, .2, 1) both; }
+.enter .mark path:nth-child(2) { animation-delay: .35s; animation-duration: .4s; }
+.enter .mark .spark { animation: dotin .45s .62s both; }
+.mark:hover .spark, .mark.busy .spark { animation: twinkle 1.2s ease-in-out infinite; }
 #helloText span { display: inline-block; animation: blurin .6s cubic-bezier(.2, .7, .2, 1) both; }
 .enter.home .composer { animation: rise .55s .18s cubic-bezier(.2, .8, .2, 1) both; }
 .enter.home .ideas button, .enter.home .kind { animation: rise .5s .3s cubic-bezier(.2, .8, .2, 1) both; }

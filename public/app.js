@@ -41,9 +41,10 @@ const ICONS = {
   moon: '<path d="M20 14.500A8.500 8.500 0 0 1 9.500 4 8.500 8.500 0 1 0 20 14.500z"/>', auto: '<circle cx="12" cy="12" r="8.500"/><path d="M12 3.500v17a8.500 8.500 0 0 0 0-17z" fill="currentColor"/>', gear: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
 };
 const icon = (name) => { const t = document.createElement('template'); t.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`; return t.content.firstChild; };
-const mark = () => { const t = document.createElement('template'); t.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path pathLength="1" d="M6.500 20.500V4h6.200a4.900 4.900 0 0 1 0 9.800H6.500"/><path pathLength="1" d="m12.800 13.800 5.200 6.700"/><circle cx="20" cy="5" r="1.900"/></svg>'; return t.content.firstChild; };
+// В мелком знаке искра крупнее, иначе её не видно
+const mark = (big) => { const t = document.createElement('template'); t.innerHTML = `<svg viewBox="${big ? '-7.26 -8.21 48.3 48.3' : '-0.9 -7.5 42 42'}" aria-hidden="true"><path pathLength="1" d="M6 27V8h7a5.5 5.5 0 0 1 0 11H6"/><path pathLength="1" d="m12.5 19 6.5 8"/><path class="spark" d="${big ? 'M25.8 1.8c.7 4.2 1.9 5.4 6.1 6.1-4.2.7-5.4 1.9-6.1 6.1-.7-4.2-1.9-5.4-6.1-6.1 4.2-.7 5.4-1.9 6.1-6.1Z' : 'M28-1.7c1.4 4.6 3.6 6.8 8.2 8.2-4.6 1.4-6.8 3.6-8.2 8.2-1.4-4.6-3.6-6.8-8.2-8.2 4.6-1.4 6.8-3.6 8.2-8.2Z'}"/></svg>`; return t.content.firstChild; };
 $('mark').append(mark());
-$('markBig').append(mark());
+$('markBig').append(mark(true));
 for (const b of document.querySelectorAll('[data-icon]')) b.prepend(icon(b.dataset.icon));
 const iconBtn = (name, text, onclick) => el('button', { type: 'button', className: 'icon', ariaLabel: text, title: text, onclick }, icon(name));
 const btn = (text, onclick, cls = '') => el('button', { type: 'button', className: `btn ${cls}`, textContent: text, onclick });

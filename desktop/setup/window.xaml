@@ -119,12 +119,12 @@
           </Ellipse>
           <Grid x:Name="Logo" Width="104" Height="104" RenderTransformOrigin="0.5,0.5">
             <Grid.RenderTransform><ScaleTransform x:Name="LogoScale"/></Grid.RenderTransform>
-            <Border CornerRadius="32" Background="White"/>
-            <Viewbox Width="68" Height="68"><Canvas Width="24" Height="24">
-              <Path x:Name="R1" Data="M6.5,20.5 V4 H12.7 A4.9,4.9 0 0 1 12.7,13.8 H6.5" Stroke="#0D0D0D" StrokeThickness="2.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
-              <Path x:Name="R2" Data="M12.8,13.8 L18,20.5" Stroke="#0D0D0D" StrokeThickness="2.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
-              <Ellipse Width="3.8" Height="3.8" Canvas.Left="18.1" Canvas.Top="3.1" Fill="#7A5CFF" RenderTransformOrigin="0.5,0.5"><Ellipse.RenderTransform><TransformGroup><ScaleTransform x:Name="DotScale" ScaleX="0" ScaleY="0"/><TranslateTransform x:Name="DotMove"/></TransformGroup></Ellipse.RenderTransform></Ellipse>
-            </Canvas></Viewbox>
+            <Border CornerRadius="26"><Border.Background><RadialGradientBrush Center="0.22,0.08" GradientOrigin="0.22,0.08" RadiusX="1.2" RadiusY="1.2"><GradientStop Color="#A791FF" Offset="0"/><GradientStop Color="#6A48F5" Offset="0.46"/><GradientStop Color="#3A22B0" Offset="1"/></RadialGradientBrush></Border.Background></Border>
+            <Viewbox><Canvas Width="48.3" Height="48.3"><Canvas Canvas.Left="7.26" Canvas.Top="8.21">
+              <Path x:Name="R1" Data="M6,27 V8 H13 A5.5,5.5 0 0 1 13,19 H6" Stroke="White" StrokeThickness="3.9" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+              <Path x:Name="R2" Data="M12.5,19 L19,27" Stroke="White" StrokeThickness="3.9" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+              <Path Fill="White" Data="M25.8 1.8c.7 4.2 1.9 5.4 6.1 6.1-4.2.7-5.4 1.9-6.1 6.1-.7-4.2-1.9-5.4-6.1-6.1 4.2-.7 5.4-1.9 6.1-6.1Z"><Path.RenderTransform><TransformGroup><ScaleTransform x:Name="DotScale" CenterX="25.8" CenterY="7.9" ScaleX="0" ScaleY="0"/><RotateTransform x:Name="DotTurn" CenterX="25.8" CenterY="7.9"/></TransformGroup></Path.RenderTransform></Path>
+            </Canvas></Canvas></Viewbox>
           </Grid>
           <Border x:Name="Badge" Width="40" Height="40" CornerRadius="20" Background="#34C587" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,14,14" RenderTransformOrigin="0.5,0.5">
             <Border.RenderTransform><ScaleTransform x:Name="BadgeScale" ScaleX="0" ScaleY="0"/></Border.RenderTransform>
