@@ -6,7 +6,7 @@ const fs = require('fs');
 const path = require('path');
 
 const RU = /[А-яЁё]/;
-const FILES = ['app', 'chat', 'plans', 'voice', 'md'].map((f) => `public/${f}.js`).concat(['server', 'providers', 'chats', 'docs', 'images', 'net', 'offline', 'packs', 'phone', 'schedule', 'video', 'web', 'work', 'office', 'ranking', 'usage', 'lang', 'desktop/main', 'desktop/browser', 'desktop/updater', 'desktop/discord'].map((f) => `${f}.mjs`));
+const FILES = ['app', 'chat', 'plans', 'voice', 'md'].map((f) => `public/${f}.js`).concat(['server', 'providers', 'chats', 'docs', 'images', 'net', 'offline', 'packs', 'phone', 'schedule', 'video', 'web', 'work', 'team', 'office', 'ranking', 'usage', 'lang', 'desktop/main', 'desktop/browser', 'desktop/updater', 'desktop/discord'].map((f) => `${f}.mjs`));
 const read = (f) => fs.readFileSync(path.join(__dirname, f), 'utf8');
 const SKIP = new Set(['Русский', 'Язык программы', 'пусто']); // переключатель языка понятен на обоих, «пусто» человек не видит
 const keys = new Map();

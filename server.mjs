@@ -306,7 +306,7 @@ async function autoCandidates(order) {
 // Спрашивает по очереди. Отказ - сразу следующий, молчание - следующий параллельно.
 // Среди равных побеждает тот, кто первым начал отвечать. Если первой успела модель заметно слабее,
 // её ответ придерживаем: у сильной есть ещё hold мс. Первые cut в очереди сильные, остальные подключаются, когда те не справились
-function race(queue, body, firstTokenMs, gone, wait = AUTO_WAIT, { cut = queue.length, hold = 0, extra = 0, onHold = () => {} } = {}) {
+function race(queue, body, firstTokenMs, gone, wait = AUTO_WAIT, { cut = queue.length, hold = 0, extra = 0, onHold = () => {}, impatient = false } = {}) {
   return new Promise((resolve) => {
     const live = new Map();
     const started = [];
@@ -396,6 +396,8 @@ function race(queue, body, firstTokenMs, gone, wait = AUTO_WAIT, { cut = queue.l
       timer = setTimeout(next, wait);
     };
     gone.addEventListener('abort', () => {
+      // Из команды убрали за молчание: запоминаем, чтобы в следующий раз не звать её первой
+      if (impatient && !done) for (const [p, model, since] of live.values()) if (Date.now() - since > 10_000) lag(p, model, since);
       done = true;
       clearTimeout(timer); clearTimeout(holdTimer);
       for (const c of started) c.abort();
@@ -556,7 +558,7 @@ const plainTalk = (messages) => messages.filter((m) => m.content || m.role !== '
   const { tool_calls, ...rest } = m;
   return i === 0 && m.role === 'system' ? { ...rest, content: `${m.content}\n\nIn this chat you have no tools at all. Never mention or imitate tool calls, answer with plain text from your own knowledge.` } : rest;
 });
-async function think({ messages, retry, small, onNote = () => {}, tools = [], model = 'auto', need = '', prefer = '', avoid = '', other = '', deep = false, chat: chatId = '', kind = 'chat', signal, onText, onThink, onTool, onReset = () => {}, onWait = () => {} }) {
+async function think({ messages, retry, small, onNote = () => {}, tools = [], model = 'auto', need = '', prefer = '', avoid = '', other = '', lane = null, deep = false, chat: chatId = '', kind = 'chat', signal, onText, onThink, onTool, onReset = () => {}, onWait = () => {} }) {
   const id = ([p, m]) => `${p.id}/${m}`;
   let last; let nets = 0;
   const own = !/^auto/.test(model);
@@ -568,14 +570,15 @@ async function think({ messages, retry, small, onNote = () => {}, tools = [], mo
   let patient = !own && level === 2;
   for (let attempt = 0; attempt < 5; attempt++) {
     let net = 0;
-    const all = await pick(model, { image: seesImage(messages), need, tools: tools.length > 0, level, code: asked.code });
+    const all = lane ? lane.map(([x, power]) => [byId.get(x.slice(0, x.indexOf('/'))), x.slice(x.indexOf('/') + 1), power]).filter(([p]) => p) : await pick(model, { image: seesImage(messages), need, tools: tools.length > 0, level, code: asked.code });
     let queue = all.filter(isFree);
     // Человек сам выбрал модель: один раз пробуем, даже если она недавно ошиблась
     if (own && !attempt && !queue.length) queue = all.filter(([p, m]) => !isSpent(p, m)).sort((x, y) => pauseOf(x[0].id, x[1]).until - pauseOf(y[0].id, y[1]).until).slice(0, 1);
     // Удачную модель держим до конца работы: она уже в курсе дела
     const best = Math.max(0, ...queue.map((q) => q[2] || 0));
     // Но если она подменяла сильную, а та освободилась, возвращаемся к сильной
-    if (prefer && !(queue.find((q) => id(q) === prefer)?.[2] < best * 0.75)) queue = [...queue.filter((q) => id(q) === prefer), ...queue.filter((q) => id(q) !== prefer)];
+    const dear = [].concat(prefer).find((x) => queue.some((q) => id(q) === x));
+    if (dear && !(queue.find((q) => id(q) === dear)[2] < best * 0.75)) queue = [...queue.filter((q) => id(q) === dear), ...queue.filter((q) => id(q) !== dear)];
     // Проверять должна другая модель, иначе она повторит свою же ошибку
     if (avoid) { const same = familyKey(avoid); queue = [...queue.filter((q) => familyKey(q[1]) !== same), ...queue.filter((q) => familyKey(q[1]) === same)]; }
     // Просили ответить заново: начинаем с другой, но только из сильных
@@ -602,7 +605,7 @@ async function think({ messages, retry, small, onNote = () => {}, tools = [], mo
         const loaded = await fetch('http://127.0.0.1:11434/api/ps', { signal: AbortSignal.timeout(1500) }).then((r) => r.json()).then((j) => j.models?.some((m) => m.name === queue[0][1])).catch(() => true);
         if (!loaded) onNote(tr('Загружаем модель в память. В первый раз это занимает до двух минут, дальше быстро'));
       }
-      const { out, p, model: name, last: failed, net: down, weak } = await race(queue, { messages, stream: true, ...(tools.length && { tools, tool_choice: 'auto' }) }, 60_000, signal, need === 'screen' ? 3500 : AUTO_WAIT, { cut, hold: own || need === 'screen' ? 0 : AUTO_WAIT * RULES[level].hold, extra: AUTO_WAIT * RULES[level].extra, onHold: () => onNote(tr('Быстрый ответ уже есть, но он от модели попроще. Ещё немного ждём сильную')) });
+      const { out, p, model: name, last: failed, net: down, weak } = await race(queue, { messages, stream: true, ...(tools.length && { tools, tool_choice: 'auto' }) }, 60_000, signal, need === 'screen' ? 3500 : lane ? AUTO_WAIT * 2 : AUTO_WAIT, { impatient: Boolean(lane), cut, hold: own || need === 'screen' ? 0 : AUTO_WAIT * RULES[level].hold, extra: AUTO_WAIT * RULES[level].extra, onHold: () => onNote(tr('Быстрый ответ уже есть, но он от модели попроще. Ещё немного ждём сильную')) });
       if (signal.aborted) throw new Error(tr('Остановлено'));
       if (out) {
         let got;
@@ -622,6 +625,8 @@ async function think({ messages, retry, small, onNote = () => {}, tools = [], mo
       if (own && tools.length && [400, 404, 422, 500].includes(last?.[1]?.status) && /tool|function.?call/i.test(last[1].message)) { noTools.add(model); for (const [p, m] of all) pauses.delete(id([p, m])); bare(); continue; }
       if (retry && [400, 413].includes(last?.[1]?.status)) { messages = retry(); retry = null; continue; }
     }
+    // У каждой в команде свой короткий список: не вышло, значит, обойдутся без неё
+    if (lane && (net || !all.some(isFree))) break;
     if (net || !all.length) {
       if (++nets > 45) throw new Error(tr('Нет связи с интернетом. Проверьте подключение и нажмите «Повторить».'));
       onWait(2, all.length ? net : 2);
@@ -641,6 +646,27 @@ async function think({ messages, retry, small, onNote = () => {}, tools = [], mo
   }
   if (own && last && isClosed(...last)) throw new Error(tr`${last[0].name} не пускает из вашей страны или сети. Включите VPN или укажите прокси: «Настройки», вкладка «Доступ». Либо переключитесь на «Авто»: ответит модель, которая открывается.`);
   throw new Error(`${own ? tr('Выбранная модель сейчас не отвечает. Переключитесь на «Авто» или подождите.') : tr('Все подключённые модели сейчас заняты. Подождите пару минут или добавьте ещё один бесплатный ключ в «Настройках».')}${last ? tr` Последней отказала ${last[0].name}: ${explain(last[1])}` : ''}`);
+}
+
+// Команда для режима «Вместе»: сильные модели разных создателей, по возможности на разных сервисах.
+const MAKER = { gemma: 'gemini', codestral: 'mistral', ministral: 'mistral', magistral: 'mistral', devstral: 'mistral', aya: 'command', muse: 'llama', qwq: 'qwen' };
+const makerOf = (key) => { const w = /^[a-z]+/.exec(key)?.[0] || key; return MAKER[w] || w; };
+async function crew({ image = false, messages = [], lead = 'auto', size = 3 }) {
+  const asked = judge(messages);
+  const own = /^auto/.test(lead) ? '' : familyKey(lead.replace(/^family\//, ''));
+  const need = size - (own ? 1 : 0);
+  const mine = own && makerOf(own);
+  // У каждого создателя одно место: нужны разные взгляды, а не близнецы. Внутри места его модели по силе
+  const line = (await queueFor(image ? 'photo' : asked.code ? 'code' : 'best', { count: 20, tools: true, sees: image, floor: RULES[1].floor })).filter((q) => q[3] !== false && q[2] > 0 && q[0].kind !== 'local' && isFree(q));
+  const makers = new Map();
+  for (const [p, m, power] of line) { const who = makerOf(familyKey(m)); if (who !== mine) makers.set(who, [...(makers.get(who) || []), [`${p.id}/${m}`, power]]); }
+  const top = Math.max(0, ...line.map((q) => q[2]));
+  const groups = [...makers.values()]; const members = []; const places = new Set();
+  const place = (g) => g[0][0].split('/')[0]; const strong = (g) => g[0][1] >= top * RULES[2].floor;
+  // Сначала сильнейшие и с разных сервисов, чтобы трое разом не упёрлись в один минутный лимит
+  for (const fits of [(g) => strong(g) && !places.has(place(g)), strong, () => true]) for (const g of groups) if (members.length < need && !members.includes(g) && fits(g)) { places.add(place(g)); members.push(g); }
+  // Остальные ждут на скамейке: заменят того, кто откажет или замолчит
+  return { members: [...(own ? [{ model: lead }] : []), ...members.sort((x, y) => y[0][1] - x[0][1]).map((lane) => ({ lane: lane.slice(0, 4) }))], bench: groups.filter((g) => !members.includes(g)).map((g) => g.slice(0, 3)) };
 }
 
 async function chat(req, res) {
@@ -736,7 +762,7 @@ async function state() {
 }
 
 const videos = createVideos({ dataDir: DATA, getKey: (id) => keys[id], translate, readJson, writeJson });
-const chats = createChats({ dataDir: DATA, readJson, writeJson, think, images, videos, ...(process.env.WORK_ROOT && { workRoot: process.env.WORK_ROOT }) });
+const chats = createChats({ dataDir: DATA, readJson, writeJson, think, crew, images, videos, ...(process.env.WORK_ROOT && { workRoot: process.env.WORK_ROOT }) });
 export { chats };
 const finish = () => { spend.flush(); closeOffline(); };
 export { finish };

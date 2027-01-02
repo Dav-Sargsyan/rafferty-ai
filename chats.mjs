@@ -10,6 +10,7 @@ import { docx, xlsx, pptx, html as pageOf } from './office.mjs';
 import { createSchedule, checkWhen, whenText } from './schedule.mjs';
 import { DANGER, Screen, checkFolder, cut, fail, findApp, inside, isTerminal, readText, replaceOnce, report, searchFiles, startCommand, walk } from './work.mjs';
 import { tr } from './lang.mjs';
+import { teamwork, worthIt } from './team.mjs';
 
 const MAX_STEPS = 80;
 const ROOM = 95_000; // столько символов переписки помещается в бесплатные лимиты
@@ -75,7 +76,7 @@ const WANTS_WEB = /(зайди|перейди|открой) (на|в) (сайт|
 const RISKY = /купить|оплат|заказать|оформить|подтвердить|отправить|удалить|опубликовать|перевести|подписаться|\b(buy|pay|order|checkout|purchase|confirm|send|submit|delete|remove|publish|post|transfer|subscribe)\b/i;
 const PARALLEL = new Set(['web_search', 'read_page', 'list_files', 'read_file', 'search_files']);
 
-export function createChats({ dataDir, readJson, writeJson, think, images, makeScreen = () => new Screen(), web = { searchWeb, readPage }, videos = null, browser = () => globalThis.raffertyBrowser, print = () => globalThis.raffertyPrint, workRoot = path.join(process.env.USERPROFILE || dataDir, 'Documents', 'Rafferty AI') }) {
+export function createChats({ dataDir, readJson, writeJson, think, images, makeScreen = () => new Screen(), web = { searchWeb, readPage }, videos = null, crew = async () => ({ members: [], bench: [] }), teamLimits = {}, browser = () => globalThis.raffertyBrowser, print = () => globalThis.raffertyPrint, workRoot = path.join(process.env.USERPROFILE || dataDir, 'Documents', 'Rafferty AI') }) {
   const dir = (n) => { const d = path.join(dataDir, n); fs.mkdirSync(d, { recursive: true }); return d; };
   const CHATS = dir('chats'); const PICTURES = dir('attached'); const PAGES = dir('pages'); const BACKUPS = path.join(dataDir, 'backups');
   const events = new EventEmitter().setMaxListeners(60);
@@ -364,7 +365,7 @@ export function createChats({ dataDir, readJson, writeJson, think, images, makeS
   function system(c) {
     const p = projectOf(c);
     const facts = memory.filter((m) => !m.project || m.project === c.project).slice(0, 40);
-    return [`You are Rafferty AI, an assistant inside a Windows app. Now it is ${new Date().toLocaleString('sv-SE').slice(0, 16)}, ${new Date().toLocaleDateString('en', { weekday: 'long' })}, local time. Answer in the language of the user, clearly and to the point, with Markdown when it helps.`,
+    return [`You are Rafferty AI, an assistant inside a Windows app. Now it is ${new Date().toLocaleString('sv-SE').slice(0, 16)}, ${new Date().toLocaleDateString('en', { weekday: 'long' })}, local time. Answer in the language of the user, clearly and to the point, with Markdown when it helps. Write formulas as plain text with symbols like × √ ² ≤, never LaTeX: the chat cannot show it.`,
       'You work the way a capable colleague does: when a tool would give a better answer than memory, use it at once instead of describing what could be done. Simple questions need no tools. For long work keep a plan. When the work is finished, say briefly what was done and what was not.',
       `${c.use.files ? '' : 'To write code or files call use_files first. '}${c.use.screen ? '' : 'To open or operate programs call use_computer first. '}${c.use.browser || !browser() ? '' : 'To act on web sites call use_browser first; to only read a page use read_page. '}A finished site, game or chart is best shown with show_page. A report, table, letter or presentation is best made with make_document.`,
       c.from ? 'This is a planned task running by itself, the user may be away. Do it fully without questions and give the result. Skip steps that need permission if there is another way.' : '',
@@ -414,6 +415,44 @@ export function createChats({ dataDir, readJson, writeJson, think, images, makeS
     }
     return [{ role: 'system', content: system(c) }, ...list];
   }
+  // Помощники и команда только смотрят: ищут, читают страницы и файлы, но ничего не меняют
+  const LOOK = ['list_files', 'read_file', 'search_files'];
+  async function lookup(c, name, a, signal) {
+    if (LOOK.includes(name)) return cut(String(await ACT[name](c, a)), 9000);
+    if (!['web_search', 'read_page'].includes(name)) throw new Error(`Unknown tool ${name}`);
+    c.tainted = true;
+    return name === 'web_search' ? (await web.searchWeb(String(a.query), signal)).map((y) => `${y.title}\n${y.url}\n${y.text}`).join('\n\n') : cut((await web.readPage(String(a.url), signal)).text, 7000);
+  }
+
+  // ---------- несколько моделей вместе ----------
+  async function gather(c) {
+    // Команде хватает самого разговора, без служебных вызовов
+    const talk = pack(c, 30_000).slice(1).filter((m) => m.role !== 'tool' && (Array.isArray(m.content) || m.content?.trim())).map(({ role, content }) => ({ role, content }));
+    if (!worthIt(talk)) return null;
+    const image = talk.some((m) => Array.isArray(m.content) && m.content.some((x) => x.type === 'image_url'));
+    const { members, bench } = await crew({ image, messages: talk, lead: c.model });
+    if (members.length < 2) { add(c, { type: 'note', text: tr('Для команды не хватает сильных моделей, поэтому отвечает одна. Подключите ещё один-два бесплатных сервиса в «Настройках»') }); return null; }
+    const item = add(c, { type: 'step', tool: 'team', args: {}, state: 'run' });
+    try {
+      const { out, brief } = await teamwork({
+        crew: members, bench, messages: talk, rules: RULES, today: new Date().toLocaleDateString('en-CA'), signal: c.ctrl.signal, limits: teamLimits,
+        tools: [...WEB, ...(c.use.files ? FILES.filter((t) => LOOK.includes(t.function.name)) : [])],
+        show: (team) => change(c, item, { team }), use: (name, a, signal) => lookup(c, name, a, signal),
+        ask: async (o) => { const r = await think({ ...o, kind: 'team', chat: c.id, deep: Boolean(o.lane) }); c.tokens.in += r.tokens.in; c.tokens.out += r.tokens.out; c.tokens.n += 1; return r; },
+      });
+      if (c.ctrl.signal.aborted) throw stopped();
+      change(c, item, { state: brief ? 'done' : 'failed', took: Date.now() - item.at, ...(!brief && { error: tr('Команда не собралась, отвечает одна модель') }) });
+      if (!brief) return null;
+      const note = { role: 'user', content: brief };
+      c.messages.push(note);
+      // Итог собирает кто-то из команды: сначала главная, а если она занята, следующая
+      return { note, prefer: out.crew.filter((m) => m.state === 'done').map((m) => m.via) };
+    } catch (e) {
+      if (c.ctrl.signal.aborted) { change(c, item, { state: 'stopped' }); throw stopped(); }
+      change(c, item, { state: 'failed', error: tr('Команда не собралась, отвечает одна модель') });
+      return null;
+    }
+  }
   async function helper(c, prompt, onStep) {
     const messages = [{ role: 'system', content: `You are a research helper. Use web_search and read_page, then return a compact factual answer with source addresses. ${RULES} Today is ${new Date().toLocaleDateString('en-CA')}.` }, { role: 'user', content: prompt }];
     for (let i = 0; i < 8; i++) {
@@ -424,7 +463,7 @@ export function createChats({ dataDir, readJson, writeJson, think, images, makeS
       for (const x of message.tool_calls) {
         onStep();
         let r;
-        try { const a = JSON.parse(x.function.arguments || '{}'); r = x.function.name === 'web_search' ? (await web.searchWeb(String(a.query), c.ctrl.signal)).map((y) => `${y.title}\n${y.url}\n${y.text}`).join('\n\n') : cut((await web.readPage(String(a.url), c.ctrl.signal)).text, 7000); } catch (e) { r = `Error: ${e.message}`; }
+        try { r = await lookup(c, x.function.name, JSON.parse(x.function.arguments || '{}'), c.ctrl.signal); } catch (e) { r = `Error: ${e.message}`; }
         messages.push({ role: 'tool', tool_call_id: x.id, content: r });
       }
     }
@@ -457,8 +496,10 @@ export function createChats({ dataDir, readJson, writeJson, think, images, makeS
     c.granted.clear(); c.via = '';
     const again = c.again || ''; delete c.again;
     let checked = c.effort !== 'best' || c.voice;
+    let notes = null;
     setStatus(c, 'working');
     try {
+      if (!only && c.effort === 'team' && !c.voice) notes = await gather(c);
       if (only) await step(c, only, []);
       else for (let i = 0; ; i++) {
         for (const text of c.inbox.splice(0)) c.messages.push({ role: 'user', content: text });
@@ -468,7 +509,7 @@ export function createChats({ dataDir, readJson, writeJson, think, images, makeS
         const speak = (key) => (piece) => { if (!piece) return; if (note) { drop(c, note); note = null; } live ??= add(c, { type: 'text', text: '', think: '', live: true }); live[key] += piece; emit(c, { n: live.n, [key]: piece }); };
         let r;
         try {
-          r = await think({ messages: pack(c), retry: () => pack(c, ROOM / 3), small: () => pack(c, 16_000), onNote: (text) => { if (note) change(c, note, { text }); else note = add(c, { type: 'note', text }); }, tools, model: c.model === 'auto' && (c.effort === 'fast' || c.voice) ? 'auto/fast' : c.model, need: c.use.screen || c.use.browser ? 'screen' : c.use.files ? 'agent' : '', prefer: c.via, other: i ? '' : again, deep: c.effort === 'best' && !c.voice, chat: c.id, kind: i ? 'step' : 'chat', signal, onText: speak('text'), onThink: speak('think'),
+          r = await think({ messages: pack(c), retry: () => pack(c, ROOM / 3), small: () => pack(c, 16_000), onNote: (text) => { if (note) change(c, note, { text }); else note = add(c, { type: 'note', text }); }, tools, model: c.model === 'auto' && (c.effort === 'fast' || c.voice) ? 'auto/fast' : c.model, need: c.use.screen || c.use.browser ? 'screen' : c.use.files ? 'agent' : '', prefer: i || !notes ? c.via : notes.prefer, other: i ? '' : again, deep: ['best', 'team'].includes(c.effort) && !c.voice, chat: c.id, kind: i ? 'step' : 'chat', signal, onText: speak('text'), onThink: speak('think'),
             onReset: () => { if (live) { drop(c, live); live = null; } if (draft) { drop(c, draft); draft = null; } },
             onTool: (name, size) => { if (size < 400) return; if (!draft) draft = add(c, { type: 'draft', tool: name, size }); else if (size - draft.size > 250) change(c, draft, { size }); },
             onWait: (s, net) => { const text = net > 1 ? tr('Нет связи с интернетом. Пробую снова') : net ? tr('Сервис не отвечает. Пробую снова') : tr`Бесплатные лимиты на паузе. Продолжу через ${s} с`; if (note?.text === text) return; if (note) change(c, note, { text }); else note = add(c, { type: 'note', text }); } });
@@ -503,6 +544,8 @@ export function createChats({ dataDir, readJson, writeJson, think, images, makeS
       if (signal.aborted) add(c, { type: 'note', text: tr('Остановлено') });
       else add(c, { type: 'error', text: e.message, retry: true });
     } finally {
+      // Черновики команды нужны только для этого ответа: дальше они лишь съедали бы лимиты
+      if (notes) notes.note.content = '(Several models worked on this request together. Their drafts are removed, the result is below.)';
       repair(c);
       release(c);
       c.use.screen = false; c.use.browser = false;
@@ -543,7 +586,7 @@ export function createChats({ dataDir, readJson, writeJson, think, images, makeS
     if (typeof b.pinned === 'boolean') c.pinned = b.pinned;
     if (typeof b.model === 'string' && b.model) c.model = b.model.slice(0, 200);
     if (['ask', 'edits', 'all'].includes(b.mode)) c.mode = b.mode;
-    if (['fast', 'normal', 'best'].includes(b.effort)) c.effort = b.effort;
+    if (['fast', 'normal', 'best', 'team'].includes(b.effort)) c.effort = b.effort;
     if (typeof b.voice === 'boolean') c.voice = b.voice;
     if (typeof b.folder === 'string') { c.folder = b.folder ? checkFolder(b.folder) : ''; if (c.folder) c.use.files = true; }
     if (typeof b.project === 'string') { c.project = projects.some((p) => p.id === b.project) ? b.project : ''; if (projectOf(c)?.folder) c.use.files = true; }

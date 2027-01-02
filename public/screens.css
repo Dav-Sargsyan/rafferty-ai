@@ -148,3 +148,42 @@ html:has(.quick), .quick { background: transparent; }
 /* Длинная подсказка в узком поле заканчивается многоточием, а не обрывом буквы */
 input:placeholder-shown { text-overflow: ellipsis; }
 .list + #about { margin-top: 12px; }
+
+/* Несколько моделей вместе */
+.team { border: 1px solid var(--line); border-radius: 20px; min-width: 0; font-size: 15px; transition: border-color .3s; }
+.team.live { border-color: light-dark(#7a5cff59, #8d74ff66); }
+.team > summary, .mate > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 12px; }
+.team > summary { padding: 13px 16px; }
+.team > summary > span:nth-child(2) { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+.team > summary > small, .mate .now { color: var(--soft); font-size: 13.5px; }
+.team > summary > svg, .mate > summary > svg { width: 15px; height: 15px; flex: none; opacity: .7; transition: transform .18s; }
+.stack { display: flex; flex: none; }
+.stack .ava { box-shadow: 0 0 0 2px var(--page); }
+.stack .ava + .ava { margin-left: -4px; }
+.team-in { border-top: 1px solid var(--line); padding: 14px 16px 16px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.stages { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; font-size: 13px; color: var(--soft); }
+.stages li { border-top: 3px solid var(--line); padding-top: 7px; transition: border-color .4s, color .4s; }
+.stages .ok { border-color: #7a5cff; }
+.stages .on { color: var(--ink); position: relative; }
+.stages .on::before { content: ''; position: absolute; top: -3px; left: 0; height: 3px; width: 100%; background: #7a5cff; transform-origin: left; animation: stage 1.8s cubic-bezier(.4, 0, .2, 1) infinite; }
+@keyframes stage { 0% { transform: scaleX(0); } 65% { transform: scaleX(1); opacity: 1; } 100% { transform: scaleX(1); opacity: 0; } }
+.mates { display: grid; grid-template-columns: minmax(0, 1fr); }
+.mate > summary { padding: 9px 0; }
+.mate + .mate { border-top: 1px solid var(--line); }
+.mate .what { min-width: 0; flex: 1; display: grid; }
+.mate .what b { font-weight: 600; }
+.mate .what small { color: var(--soft); font-size: 13.5px; overflow-wrap: anywhere; }
+.mate .now { flex: 0 1 auto; max-width: 48%; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mate.late, .mate.failed { opacity: .55; }
+.mate:not(:has(> summary > svg)) > summary { cursor: default; }
+.mate > .md { padding: 4px 0 14px 46px; font-size: 15px; max-height: 420px; overflow: auto; }
+.words { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; background: var(--bubble); border-radius: 14px; padding: 13px 15px; }
+.words > b { font-weight: 600; font-size: 14px; }
+.words > small { color: var(--soft); font-size: 13.5px; overflow-wrap: anywhere; }
+.remark { display: flex; gap: 10px; align-items: flex-start; }
+.remark p { margin: 0; min-width: 0; line-height: 1.45; font-size: 14.5px; overflow-wrap: anywhere; }
+.remark p b { display: block; font-weight: 500; font-size: 13.5px; color: var(--soft); }
+.teambox { display: grid; gap: 8px; }
+.teambox .bad { color: var(--bad); font-size: 13.5px; }
+@media (prefers-reduced-motion: reduce) { .stages .on::before { animation: none; } }
+@media (max-width: 560px) { .mate > .md { padding-left: 0; } .mate .now { max-width: 40%; } }

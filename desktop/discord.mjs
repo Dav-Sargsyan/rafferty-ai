@@ -15,7 +15,7 @@ const GAP = 5000; // Discord не любит частых обновлений
 const DOING = {
   web_search: 'Ищет в интернете', read_page: 'Ищет в интернете', draw_image: 'Рисует картинку', make_video: 'Снимает видео', make_document: 'Готовит документ', show_page: 'Делает страницу',
   use_files: 'Работает с файлами', list_files: 'Работает с файлами', read_file: 'Работает с файлами', search_files: 'Работает с файлами', write_file: 'Пишет код', edit_file: 'Пишет код', run_command: 'Пишет код', command_output: 'Пишет код',
-  use_browser: 'Работает на сайтах', browser: 'Работает на сайтах', use_computer: 'Управляет компьютером', computer: 'Управляет компьютером', second_look: 'Перепроверяет ответ', delegate: 'Поручает дело помощникам', schedule: 'Планирует дела',
+  use_browser: 'Работает на сайтах', browser: 'Работает на сайтах', use_computer: 'Управляет компьютером', computer: 'Управляет компьютером', second_look: 'Перепроверяет ответ', team: 'Решает задачу командой', delegate: 'Поручает дело помощникам', schedule: 'Планирует дела',
 };
 const pretty = (via) => String(via || '').split('/').pop().replace(/[:-]free$/i, '').split(/[-_: ]+/).map((w) => (/^(gpt|oss|glm|vl|\d+b|a\d+b)$/i.test(w) ? w.toUpperCase() : w.charAt(0).toUpperCase() + w.slice(1))).join(' ').slice(0, 60);
 

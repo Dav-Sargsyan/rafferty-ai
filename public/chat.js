@@ -1,6 +1,6 @@
 // Чат: переписка с шагами работы, поле ввода, проекты и список чатов
 export function createChat(ui) {
-  const { $, el, icon, iconBtn, btn, api, toast, tryDo, openBox, closeBox, confirmBox, zoom, copyText, load, save, morph, enter, patchMd, markdown, throttled, seconds, setSend, ava, viaName, provName, split, grow, wide, show, view, greet, picks, quick } = ui;
+  const { $, el, icon, iconBtn, btn, api, toast, tryDo, openBox, closeBox, confirmBox, zoom, copyText, load, save, morph, enter, patchMd, markdown, throttled, seconds, setSend, ava, viaAva, viaName, provName, split, grow, wide, show, view, greet, picks, quick } = ui;
   let chats = new Map(); let projects = [];
   let id = null; let project = ''; let log = []; let mode = load('mode', 'ask'); let folder = '';
   let photo = null; let files = []; let drawing = false; let size = load('size', 'square');
@@ -46,7 +46,7 @@ export function createChat(ui) {
     schedule: ['clock', (a, i) => (a.action === 'list' ? tr('Смотрит расписание') : i.plan ? `${i.plan.gone ? tr('Убрать из расписания') : tr('Запланировать')}: ${i.plan.title}` : tr('Планирует дело')), tr('расписание')],
     second_look: ['shield', (a, i) => (i.state === 'run' ? tr('Вторая модель проверяет ответ') : i.state !== 'done' ? tr('Проверка второй моделью не состоялась') : i.problems?.length ? tr('Вторая модель нашла неточности, ответ исправлен') : tr('Вторая модель проверила ответ, ошибок нет')), tr('проверка ответа')],
     draw_image: ['brush', () => tr('Рисует'), tr('рисование')], show_page: ['page', (a) => tr`Готовит страницу «${a.title || ''}»`, tr('страница')], ask_user: ['spark', (a) => a.question, tr('вопрос')],
-    remember: ['mark', (a) => tr`Запомнить: ${a.text}`, tr('память')], delegate: ['team', (a) => tr`Поручает помощникам: ${(a.tasks || []).length}`, tr('помощники')],
+    team: ['team', () => tr('Собирает команду моделей'), tr('работа вместе')], remember: ['mark', (a) => tr`Запомнить: ${a.text}`, tr('память')], delegate: ['team', (a) => tr`Поручает помощникам: ${(a.tasks || []).length}`, tr('помощники')],
   };
   const titleOf = (i) => (i.risk && i.state === 'ask' ? i.risk : (STEP[i.tool] || ['spark', () => i.tool])[1](i.args || {}, i));
   const answer = (n, decision, text) => tryDo(() => api(`/api/chats/${id}/answer`, 'POST', { n, decision, text }));
@@ -74,6 +74,36 @@ export function createChat(ui) {
     if (i.state === 'denied') n.append(el('small', { textContent: tr('Вы не разрешили') }));
     if (i.error) n.append(el('small', { className: 'bad', textContent: i.error }));
     return n;
+  }
+  // ---------- несколько моделей вместе ----------
+  const STAGES = [['plan', tr('План')], ['work', tr('Работа')], ['talk', tr('Обсуждение')], ['final', tr('Итог')]];
+  const mateName = (m) => (m.via.startsWith('family/') ? viaName(`x/${m.via.slice(7)}`) : viaName(m.via));
+  function mateState(m, live) {
+    if (m.state === 'late') return tr('не успела');
+    if (m.state === 'failed') return tr('не ответила');
+    if (m.state === 'done') return m.fixed ? tr('доработала') : m.ms ? seconds(m.ms) : '';
+    if (!live) return '';
+    return { think: tr('думает'), read: tr('проверяет остальных'), pause: tr('ждёт лимит'), write: m.size > 400 ? tr`пишет, ${kilo(m.size)} знаков` : tr('пишет'), web_search: tr`ищет «${m.about || ''}»`, read_page: tr`читает ${HOST(m.about || '')}`, list_files: tr('смотрит файлы'), read_file: tr('смотрит файлы'), search_files: tr('смотрит файлы') }[m.doing] || tr('ждёт');
+  }
+  function teamNode(i, old) {
+    const { crew, stage, mode } = i.team; const live = i.state === 'run';
+    const last = active() && i.n === log.at(-1)?.n; const at = STAGES.findIndex(([k]) => k === stage);
+    const notes = crew.flatMap((m) => m.notes.map((n) => ({ ...n, from: m, whom: crew[n.to - 1] }))); const said = notes.filter((n) => n.text); const fine = notes.filter((n) => n.ok);
+    const good = crew.filter((m) => m.state === 'done');
+    const title = live ? [tr('Делят задачу'), mode === 'split' ? tr('Каждая делает свою часть') : tr('Каждая решает по-своему'), tr('Спорят и проверяют друг друга')][at] : stage === 'final' && last ? tr('Собирают общий ответ') : i.state === 'stopped' ? tr('Команда остановлена') : good.length === 1 ? tr`Из команды успела только ${mateName(good[0])}` : !good.length ? tr('Команда не собралась') : tr`Решали вместе: ${good.map(mateName).join(', ')}`;
+    const mates = crew.map((m, k) => {
+      const d = el('details', { className: `mate ${m.state}`, open: Boolean(m.text && old?.querySelectorAll('.mate')[k]?.open) }, el('summary', {}, viaAva(m.via), el('span', { className: 'what' }, el('b', { textContent: mateName(m) }), m.title && el('small', { textContent: m.title })), el('small', { className: `now${live && !['done', 'late', 'failed'].includes(m.state) ? ' shine' : ''}`, textContent: mateState(m, live) }), m.text ? icon('right') : ''));
+      const fill = () => { if (d.open && m.text && !d.querySelector('.md')) { const md = el('div', { className: 'md' }); md.innerHTML = markdown(m.text); d.append(md); } };
+      d.ontoggle = fill; fill();
+      if (!m.text) d.firstChild.onclick = (e) => e.preventDefault();
+      return d;
+    });
+    const box = el('details', { className: `team${live || (last && stage === 'final') ? ' live' : ''}`, open: old?.dataset.stage === stage ? old.open : stage !== 'final' && live }, el('summary', {}, el('span', { className: 'stack' }, crew.map((m) => viaAva(m.via, true))), el('span', { className: live || (last && stage === 'final') ? 'shine' : '', textContent: title }), !live && said.length ? el('small', { textContent: plural(said.length, 'замечание', 'замечания', 'замечаний') }) : '', icon('right')),
+      el('div', { className: 'team-in' }, el('ol', { className: 'stages' }, STAGES.map(([k, name], n) => el('li', { className: n < at || (!live && !last && stage === 'final') ? 'ok' : n === at && (live || last) ? 'on' : '' }, name))),
+        el('div', { className: 'mates' }, mates),
+        notes.length ? el('div', { className: 'words' }, el('b', { textContent: tr('Что сказали друг другу') }), said.map((n) => el('div', { className: 'remark' }, viaAva(n.from.via, true), el('p', {}, el('b', { textContent: `${mateName(n.from)} → ${mateName(n.whom)}` }), n.text))), fine.length ? el('small', { textContent: tr`Без замечаний: ${fine.map((n) => `${mateName(n.from)} → ${mateName(n.whom)}`).join(', ')}` }) : '') : ''));
+    box.dataset.stage = stage;
+    return i.error ? el('div', { className: 'teambox' }, box, el('small', { className: 'bad', textContent: tr(i.error) })) : box;
   }
   const running = (i) => i.state === 'run';
   function workNode(items, old) {
@@ -175,7 +205,7 @@ export function createChat(ui) {
     const out = [];
     const lastText = log.findLast((i) => i.type === 'text' && !i.step); const tail = log.findLast((i) => i.tool !== 'second_look');
     for (const i of log) {
-      if (i.type === 'step' && i.state !== 'ask' && !['draw_image', 'make_video', 'show_page'].includes(i.tool) && !i.file) {
+      if (i.type === 'step' && i.state !== 'ask' && !['draw_image', 'make_video', 'show_page', 'team'].includes(i.tool) && !i.file) {
         const p = out.at(-1);
         if (p?.work) p.work.push(i); else out.push({ key: `w${i.n}`, work: [i] });
       } else out.push({ key: `${i.type}${i.n}`, one: i, last: i === lastText && i === tail });
@@ -190,6 +220,7 @@ export function createChat(ui) {
     if (i.type === 'note') return el('div', { className: 'wait', textContent: tr(i.text) });
     if (i.type === 'draft') return el('div', { className: 'work now' }, el('div', { className: 'step-top' }, spin(), el('span', { className: 'shine', textContent: tr`${{ show_page: tr('Пишет страницу'), make_document: tr('Пишет документ'), write_file: tr('Пишет файл'), edit_file: tr('Готовит правку'), delegate: tr('Готовит задания'), run_command: tr('Готовит команду') }[i.tool] || tr('Готовит следующий шаг')}, ${kilo(i.size)} знаков` })));
     if (i.type === 'error') return el('div', { className: 'fail' }, tr(i.text), i === log.at(-1) && !active() ? el('div', { className: 'permit' }, btn(tr('Повторить'), () => retry()), !/^auto/.test(picks.model()) && btn(tr('Спросить через «Авто»'), () => { picks.setModel('auto'); retry(undefined, undefined, 'auto'); })) : '');
+    if (i.team) return teamNode(i, old?.matches('.team') ? old : old?.querySelector('.team'));
     if (i.state === 'ask') return askNode(i);
     if (['draw_image', 'make_video'].includes(i.tool)) return artNode(i);
     if (i.file) return fileNode(i);
@@ -377,7 +408,7 @@ export function createChat(ui) {
   // ---------- поле ввода ----------
   const SIZES = { square: tr('Квадрат'), wide: tr('Широкая'), tall: tr('Высокая') };
   const MODES = { ask: [tr('Спрашивать'), 'shield', tr('Перед правками и командами')], edits: [tr('Править самой'), 'edit', tr('Файлы меняет сразу, о командах спрашивает')], all: [tr('Без вопросов'), 'bolt', tr('Спросит только об опасном')] };
-  const EFFORT = { fast: [tr('Быстро'), 'bolt', tr('Ответ почти сразу. Для простых вопросов')], normal: [tr('Обычно'), 'spark', tr('Сильная модель без долгих проверок')], best: [tr('Тщательно'), 'gem', tr('Ответ перепроверит вторая модель. Дольше, но точнее')] };
+  const EFFORT = { fast: [tr('Быстро'), 'bolt', tr('Ответ почти сразу. Для простых вопросов')], normal: [tr('Обычно'), 'spark', tr('Сильная модель без долгих проверок')], best: [tr('Тщательно'), 'gem', tr('Ответ перепроверит вторая модель. Дольше, но точнее')], team: [tr('Вместе'), 'team', tr('Три сильные модели делят работу, спорят и дают общий ответ. Для сложных задач')] };
   function renderChips() {
     $('effort').hidden = drawing;
     $('effort').replaceChildren(icon(EFFORT[effort][1]), el('span', { textContent: EFFORT[effort][0] }));

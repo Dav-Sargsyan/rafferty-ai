@@ -82,6 +82,7 @@ function famAva(key, small) {
   return n;
 }
 const viaName = (via) => { const f = families.find((x) => x.sources.some((y) => y.id === via)); return f ? famName(f) : pretty(split(via)[1]); };
+const viaAva = (via, small) => { const f = families.find((x) => x.sources.some((y) => y.id === via)) || (via.startsWith('family/') && famOf(via.slice(7))); return f ? famAva(f.key, small) : ava(split(via)[0], small); };
 const provName = (id) => providers.find((p) => p.id === id)?.name || id;
 const split = (full) => [full.slice(0, full.indexOf('/')), full.slice(full.indexOf('/') + 1)];
 
@@ -608,7 +609,7 @@ async function renderMemory() {
 }
 
 // ---------- лимиты ----------
-const KINDS = { chat: tr('ответы'), step: tr('шаги работы'), helper: tr('помощники'), compare: tr('сравнение'), api: tr('другие программы') };
+const KINDS = { chat: tr('ответы'), step: tr('шаги работы'), helper: tr('помощники'), team: tr('работа вместе'), compare: tr('сравнение'), api: tr('другие программы') };
 async function renderLimits() {
   const u = await api('/api/usage').catch(() => null);
   const page = $('limits');
@@ -701,7 +702,7 @@ async function refresh() {
 const wideScreen = () => matchMedia('(min-width: 761px)').matches;
 const panel = (open) => { document.body.classList.toggle('closed', !open); if (wideScreen()) save('panel', open); };
 const chat = createChat({
-  $, el, icon, iconBtn, btn, api, toast, tryDo, openBox, closeBox, confirmBox, zoom, copyText, load, save, morph, enter, patchMd, markdown, throttled, seconds, setSend, ava, viaName, provName, split, greet,
+  $, el, icon, iconBtn, btn, api, toast, tryDo, openBox, closeBox, confirmBox, zoom, copyText, load, save, morph, enter, patchMd, markdown, throttled, seconds, setSend, ava, viaAva, viaName, provName, split, greet,
   grow: (t) => grow(t), wide: () => wideScreen(), show: (n) => show(n), view: () => view,
   picks: { model: () => model, setModel, engine: () => engine, render: () => renderPicks() },
   canVideo: () => pictures.canVideo, connectVideo: () => { const p = providers.find((x) => x.id === 'agnes'); if (p) connectBox(p); }, plansChanged: () => tryDo(plans.load), quick: QUICK,
