@@ -24,7 +24,7 @@ export function markdown(src) {
       const code = [];
       for (i++; i < lines.length && !/^\s*```\s*$/.test(lines[i]); i++) code.push(lines[i]);
       i++;
-      out.push(`<div class="code"><header><span>${esc(lang)}</span><button type="button" class="copy">Копировать</button></header><pre><code>${esc(code.join('\n'))}</code></pre></div>`);
+      out.push(`<div class="code"><header><span>${esc(lang)}</span><button type="button" class="copy">${tr('Копировать')}</button></header><pre><code>${esc(code.join('\n'))}</code></pre></div>`);
     } else if ((m = l.match(/^\s*(#{1,6})\s+(.*)/))) {
       const t = m[1].length <= 2 ? 'h3' : 'h4';
       out.push(`<${t}>${inline(m[2])}</${t}>`); i++;

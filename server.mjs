@@ -15,6 +15,7 @@ import { createPhone } from './phone.mjs';
 import { createUsage, guess } from './usage.mjs';
 import { get, setupNet, setNet, netState, forgetRoutes, viaProxy, parseProxy, openTunnel, closedHere } from './net.mjs';
 import { judge, RULES } from './judge.mjs';
+import { tr, lang, setLang, setupLang, pageScript, pageHtml } from './lang.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const DATA = process.env.DATA_DIR || path.join(ROOT, 'data');
@@ -25,6 +26,7 @@ const byId = new Map(PROVIDERS.map((p) => [p.id, p]));
 
 // ---------- хранение ----------
 fs.mkdirSync(DATA, { recursive: true });
+setupLang(DATA, ['keys.json', 'usage.json', 'chats'].some((f) => fs.existsSync(path.join(DATA, f))));
 const readJson = (name, fallback) => {
   const file = path.join(DATA, name);
   if (!fs.existsSync(file)) return fallback;
@@ -139,13 +141,13 @@ const MIXED = new Set(['openrouter', 'kilo', 'requesty', 'llm7', 'vercel', 'hugg
 const isClosed = (p, e) => closedHere(p.base || p.chatUrl || '', e.status, e.message);
 const shut = (p, e) => { if (!MIXED.has(p.id)) pauses.set(p.id, { until: Date.now() + 30 * 60_000, reason: explain(e), closed: true }); };
 function explain(e) {
-  if (e.status && closedHere('', e.status, e.message)) return 'Не пускает из вашей страны или сети';
-  if (e.name === 'TimeoutError' || e.name === 'AbortError') return 'Сервис не ответил вовремя';
-  if (!e.status) return 'Нет соединения с сервисом';
+  if (e.status && closedHere('', e.status, e.message)) return tr('Не пускает из вашей страны или сети');
+  if (e.name === 'TimeoutError' || e.name === 'AbortError') return tr('Сервис не ответил вовремя');
+  if (!e.status) return tr('Нет соединения с сервисом');
   const text = {
-    400: 'Сервис не принял запрос', 401: 'Ключ не подошёл', 402: 'На счёте нет средств', 403: 'Доступ запрещён',
-    404: 'Модель не найдена', 429: 'Лимит исчерпан',
-  }[e.status] || (e.status >= 500 ? 'Сбой на стороне сервиса' : `Ошибка ${e.status}`);
+    400: tr('Сервис не принял запрос'), 401: tr('Ключ не подошёл'), 402: tr('На счёте нет средств'), 403: tr('Доступ запрещён'),
+    404: tr('Модель не найдена'), 429: tr('Лимит исчерпан'),
+  }[e.status] || (e.status >= 500 ? tr('Сбой на стороне сервиса') : tr`Ошибка ${e.status}`);
   return e.message ? `${text}: ${e.message}` : text;
 }
 
@@ -154,7 +156,7 @@ const pauses = new Map(readJson('pauses.json', []).filter(([, p]) => p.until > D
 // Долгие паузы переживают перезапуск: закрытую для вас модель незачем пробовать каждый раз
 const keepPauses = () => writeJson('pauses.json', [...pauses].filter(([, p]) => !p.closed && p.until - Date.now() > 600_000)); // 'provider' или 'provider/model' -> {until, reason}
 const pauseOf = (pid, model) => {
-  if (badKeys.has(pid)) return { until: Infinity, reason: 'Ключ не подошёл' };
+  if (badKeys.has(pid)) return { until: Infinity, reason: tr('Ключ не подошёл') };
   for (const k of [pid, `${pid}/${model}`]) {
     const c = pauses.get(k);
     if (c && c.until > Date.now()) return c;
@@ -168,7 +170,7 @@ function tooSlow(pid, model) {
   const id = `${pid}/${model}`;
   const n = Math.min((silent.get(id) || 0) + 1, 4);
   silent.set(id, n);
-  pauses.set(id, { until: Date.now() + [5, 20, 60, 240][n - 1] * 60_000, reason: 'Долго молчит' });
+  pauses.set(id, { until: Date.now() + [5, 20, 60, 240][n - 1] * 60_000, reason: tr('Долго молчит') });
 }
 const learn = (id, ms) => { speeds[id] = Math.round(speeds[id] ? speeds[id] * 0.6 + ms * 0.4 : ms); writeJson('speeds.json', speeds); };
 function noteSpeed(pid, model, ms) {
@@ -256,10 +258,10 @@ async function callUpstream(p, model, body, firstTokenMs, clientSignal) {
     if (!body.stream || !/event-stream/.test(res.headers.get('content-type') || '')) {
       const text = await res.text();
       let json;
-      try { json = JSON.parse(text); } catch { throw new UpstreamError(502, 'Непонятный ответ'); }
+      try { json = JSON.parse(text); } catch { throw new UpstreamError(502, tr('Непонятный ответ')); }
       if (json.error) throw new UpstreamError(Number(json.error.code) || 502, text);
       const msg = json.choices?.[0]?.message;
-      if (!hasOutput(msg)) throw new UpstreamError(502, 'Пустой ответ');
+      if (!hasOutput(msg)) throw new UpstreamError(502, tr('Пустой ответ'));
       if (!body.stream) return { json: text };
       const chunk = { ...json, object: 'chat.completion.chunk', choices: [{ index: 0, delta: msg, finish_reason: 'stop' }] };
       return { head: [Buffer.from(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`)] };
@@ -271,7 +273,7 @@ async function callUpstream(p, model, body, firstTokenMs, clientSignal) {
     let pending = '';
     for (;;) {
       const { done, value } = await reader.read();
-      if (done) throw new UpstreamError(502, 'Пустой ответ');
+      if (done) throw new UpstreamError(502, tr('Пустой ответ'));
       head.push(Buffer.from(value));
       pending += decoder.decode(value, { stream: true });
       const lines = pending.split('\n');
@@ -478,21 +480,21 @@ const seesImage = (messages) => messages.some((m) => Array.isArray(m.content) &&
 async function pick(wanted, { image = false, need = '', tools = false, level = 1, code = false } = {}) {
   if (wanted.startsWith('family/')) {
     const f = (await families()).find((x) => x.key === wanted.slice(7));
-    if (!f) throw Object.assign(new Error('Эта модель больше не доступна. Выберите другую'), { http: 400 });
+    if (!f) throw Object.assign(new Error(tr('Эта модель больше не доступна. Выберите другую')), { http: 400 });
     return toQueue(f.sources);
   }
   if (wanted === 'auto' || wanted.startsWith('auto/')) {
     const task = need || (image ? 'photo' : wanted.slice(5) || (code && level === 2 ? 'code' : 'best'));
-    if (!TASKS[task]) throw Object.assign(new Error(`Неизвестная задача: ${task}`), { http: 400 });
+    if (!TASKS[task]) throw Object.assign(new Error(tr`Неизвестная задача: ${task}`), { http: 400 });
     return queueFor(task, { count: tools ? 14 : 8, tools, sees: image, level, floor: task === 'screen' ? 0.2 : Math.max(RULES[level].floor, task === 'fast' ? 0.4 : 0) });
   }
   const at = wanted.indexOf('/');
   const p = byId.get(wanted.slice(0, at));
   const model = wanted.slice(at + 1);
-  if (at < 1 || !p) throw Object.assign(new Error(`Неизвестная модель: ${wanted}`), { http: 400 });
-  if (!isReady(p)) throw Object.assign(new Error(`Для ${p.name} не добавлен ключ`), { http: 401 });
+  if (at < 1 || !p) throw Object.assign(new Error(tr`Неизвестная модель: ${wanted}`), { http: 400 });
+  if (!isReady(p)) throw Object.assign(new Error(tr`Для ${p.name} не добавлен ключ`), { http: 401 });
   // Не даём бесплатному источнику уйти на платную модель
-  if (p.kind === 'free' && !(await getModels(p)).list.includes(model)) throw Object.assign(new Error(`Модели ${model} нет среди бесплатных у ${p.name}`), { http: 400 });
+  if (p.kind === 'free' && !(await getModels(p)).list.includes(model)) throw Object.assign(new Error(tr`Модели ${model} нет среди бесплатных у ${p.name}`), { http: 400 });
   return [[p, model]];
 }
 
@@ -519,7 +521,7 @@ async function readAnswer(out, onText = () => {}, onThink = () => {}, onTool = (
       if (!line.startsWith('data:')) continue;
       let j;
       try { j = JSON.parse(line.slice(5)); } catch { continue; }
-      if (j.error) { error = j.error.message || 'Ответ оборвался'; continue; }
+      if (j.error) { error = j.error.message || tr('Ответ оборвался'); continue; }
       if (j.usage) usage = j.usage;
       const d = j.choices?.[0]?.delta;
       if (!d) continue;
@@ -537,7 +539,7 @@ async function readAnswer(out, onText = () => {}, onThink = () => {}, onTool = (
   while (out.reader) {
     let timer;
     // Начала и замолчала: не ждём вечно, работу подхватит другая
-    const quiet = new Promise((_, no) => { timer = setTimeout(() => no(new UpstreamError(504, 'Модель замолчала посреди ответа')), 25_000); });
+    const quiet = new Promise((_, no) => { timer = setTimeout(() => no(new UpstreamError(504, tr('Модель замолчала посреди ответа'))), 25_000); });
     try { const { done, value } = await Promise.race([out.reader.read(), quiet]); if (done) break; take(value); } catch (e) { out.reader.cancel().catch(() => {}); throw e; } finally { clearTimeout(timer); }
   }
   if (buf) take(Buffer.from('\n'));
@@ -587,7 +589,7 @@ async function think({ messages, retry, small, onNote = () => {}, tools = [], mo
       if (s <= 20) {
         onWait(Math.max(1, s));
         await new Promise((ok) => { const t = setTimeout(ok, Math.max(1, s) * 1000); signal.addEventListener('abort', () => { clearTimeout(t); ok(); }, { once: true }); });
-        if (signal.aborted) throw new Error('Остановлено');
+        if (signal.aborted) throw new Error(tr('Остановлено'));
         attempt--;
         continue;
       }
@@ -598,13 +600,13 @@ async function think({ messages, retry, small, onNote = () => {}, tools = [], mo
         // У моделей на компьютере память короче, а первый запуск долгий: предупреждаем
         if (small) { messages = small(); small = null; }
         const loaded = await fetch('http://127.0.0.1:11434/api/ps', { signal: AbortSignal.timeout(1500) }).then((r) => r.json()).then((j) => j.models?.some((m) => m.name === queue[0][1])).catch(() => true);
-        if (!loaded) onNote('Загружаем модель в память. В первый раз это занимает до двух минут, дальше быстро');
+        if (!loaded) onNote(tr('Загружаем модель в память. В первый раз это занимает до двух минут, дальше быстро'));
       }
-      const { out, p, model: name, last: failed, net: down, weak } = await race(queue, { messages, stream: true, ...(tools.length && { tools, tool_choice: 'auto' }) }, 60_000, signal, need === 'screen' ? 3500 : AUTO_WAIT, { cut, hold: own || need === 'screen' ? 0 : AUTO_WAIT * RULES[level].hold, extra: AUTO_WAIT * RULES[level].extra, onHold: () => onNote('Быстрый ответ уже есть, но он от модели попроще. Ещё немного ждём сильную') });
-      if (signal.aborted) throw new Error('Остановлено');
+      const { out, p, model: name, last: failed, net: down, weak } = await race(queue, { messages, stream: true, ...(tools.length && { tools, tool_choice: 'auto' }) }, 60_000, signal, need === 'screen' ? 3500 : AUTO_WAIT, { cut, hold: own || need === 'screen' ? 0 : AUTO_WAIT * RULES[level].hold, extra: AUTO_WAIT * RULES[level].extra, onHold: () => onNote(tr('Быстрый ответ уже есть, но он от модели попроще. Ещё немного ждём сильную')) });
+      if (signal.aborted) throw new Error(tr('Остановлено'));
       if (out) {
         let got;
-        try { got = await readAnswer(out, onText, onThink, onTool); } catch (e) { if (signal.aborted) throw new Error('Остановлено'); trace('обрыв', id([p, name]), e.message); if (attempt < 4) { onReset(); last = [p, e]; tooSlow(p.id, name); continue; } throw new Error('Связь оборвалась посреди ответа'); }
+        try { got = await readAnswer(out, onText, onThink, onTool); } catch (e) { if (signal.aborted) throw new Error(tr('Остановлено')); trace('обрыв', id([p, name]), e.message); if (attempt < 4) { onReset(); last = [p, e]; tooSlow(p.id, name); continue; } throw new Error(tr('Связь оборвалась посреди ответа')); }
         const ms = Date.now() - began;
         trace('ответ готов', id([p, name]), ms, 'символов', got.message.content.length, 'вызовов', got.message.tool_calls?.length || 0, JSON.stringify(got.usage || {}).slice(0, 160));
         countRequest(p.id, name);
@@ -621,10 +623,10 @@ async function think({ messages, retry, small, onNote = () => {}, tools = [], mo
       if (retry && [400, 413].includes(last?.[1]?.status)) { messages = retry(); retry = null; continue; }
     }
     if (net || !all.length) {
-      if (++nets > 45) throw new Error('Нет связи с интернетом. Проверьте подключение и нажмите «Повторить».');
+      if (++nets > 45) throw new Error(tr('Нет связи с интернетом. Проверьте подключение и нажмите «Повторить».'));
       onWait(2, all.length ? net : 2);
       await new Promise((ok) => { const t = setTimeout(ok, 2000); signal.addEventListener('abort', () => { clearTimeout(t); ok(); }, { once: true }); });
-      if (signal.aborted) throw new Error('Остановлено');
+      if (signal.aborted) throw new Error(tr('Остановлено'));
       attempt--;
       continue;
     }
@@ -635,21 +637,21 @@ async function think({ messages, retry, small, onNote = () => {}, tools = [], mo
     if (attempt === 4 || !(seconds <= 90)) break;
     onWait(Math.max(2, seconds));
     await new Promise((ok) => { const t = setTimeout(ok, Math.max(2, seconds) * 1000); signal.addEventListener('abort', () => { clearTimeout(t); ok(); }, { once: true }); });
-    if (signal.aborted) throw new Error('Остановлено');
+    if (signal.aborted) throw new Error(tr('Остановлено'));
   }
-  if (own && last && isClosed(...last)) throw new Error(`${last[0].name} не пускает из вашей страны или сети. Включите VPN или укажите прокси: «Настройки», вкладка «Доступ». Либо переключитесь на «Авто»: ответит модель, которая открывается.`);
-  throw new Error(`${own ? 'Выбранная модель сейчас не отвечает. Переключитесь на «Авто» или подождите.' : 'Все подключённые модели сейчас заняты. Подождите пару минут или добавьте ещё один бесплатный ключ в «Настройках».'}${last ? ` Последней отказала ${last[0].name}: ${explain(last[1])}` : ''}`);
+  if (own && last && isClosed(...last)) throw new Error(tr`${last[0].name} не пускает из вашей страны или сети. Включите VPN или укажите прокси: «Настройки», вкладка «Доступ». Либо переключитесь на «Авто»: ответит модель, которая открывается.`);
+  throw new Error(`${own ? tr('Выбранная модель сейчас не отвечает. Переключитесь на «Авто» или подождите.') : tr('Все подключённые модели сейчас заняты. Подождите пару минут или добавьте ещё один бесплатный ключ в «Настройках».')}${last ? tr` Последней отказала ${last[0].name}: ${explain(last[1])}` : ''}`);
 }
 
 async function chat(req, res) {
   const body = await readBody(req);
-  if (!Array.isArray(body.messages) || !body.messages.length) return sendError(res, 400, 'Нет сообщений');
+  if (!Array.isArray(body.messages) || !body.messages.length) return sendError(res, 400, tr('Нет сообщений'));
   const wanted = String(body.model || 'auto');
   const isAuto = /^(auto$|auto\/|family\/)/.test(wanted);
   const { level, code } = judge(body.messages);
   const all = await pick(wanted, { image: seesImage(body.messages), tools: Boolean(body.tools?.length), level, code });
   const queue = !isAuto || (wanted.startsWith('family/') && !all.some(isFree)) ? all.slice(0, 1) : all.filter(isFree);
-  if (!queue.length) return sendError(res, 429, 'Все бесплатные источники сейчас на паузе. Подождите минуту или добавьте ещё один ключ.');
+  if (!queue.length) return sendError(res, 429, tr('Все бесплатные источники сейчас на паузе. Подождите минуту или добавьте ещё один ключ.'));
 
   const gone = new AbortController();
   res.on('close', () => gone.abort());
@@ -674,7 +676,7 @@ async function chat(req, res) {
         res.write(value);
       }
     } catch {
-      if (!gone.signal.aborted) res.write(`data: ${JSON.stringify({ error: { message: 'Связь оборвалась, ответ неполный' } })}\n\n`);
+      if (!gone.signal.aborted) res.write(`data: ${JSON.stringify({ error: { message: tr('Связь оборвалась, ответ неполный') } })}\n\n`);
     }
     const lines = seenText.split('\n').filter((l) => l.startsWith('data: {')).map((l) => { try { return JSON.parse(l.slice(6)); } catch { return {}; } });
     spend.add({ provider: winner.id, model, kind, usage: lines.findLast((j) => j.usage)?.usage, input: body.messages, output: lines.map((j) => j.choices?.[0]?.delta?.content || '').join('') });
@@ -682,7 +684,7 @@ async function chat(req, res) {
   }
   const [p, e] = last;
   sendError(res, e.status >= 400 && e.status < 500 ? e.status : 502, isAuto
-    ? `Ни один бесплатный источник не ответил (попыток: ${skipped.length}). Последний: ${p.name}. ${explain(e)}`
+    ? tr`Ни один бесплатный источник не ответил (попыток: ${skipped.length}). Последний: ${p.name}. ${explain(e)}`
     : `${p.name}. ${explain(e)}`);
 }
 
@@ -723,12 +725,12 @@ async function state() {
     const m = await getModels(p);
     const pause = badKeys.has(p.id) ? null : pauseOf(p.id, '');
     return {
-      id: p.id, name: p.name, kind: p.kind, keyless: Boolean(p.keyless), noKey: Boolean(p.noKey),
+      id: p.id, name: tr(p.name), kind: p.kind, keyless: Boolean(p.keyless), noKey: Boolean(p.noKey),
       needsAccount: Boolean(p.needsAccount), needsBase: Boolean(p.needsBase),
-      ready: ready && !(p.kind === 'local' && m.error), keyUrl: p.keyUrl, limit: p.limit, trains: Boolean(p.trains),
+      ready: ready && !(p.kind === 'local' && m.error), keyUrl: p.keyUrl, limit: tr(p.limit), trains: Boolean(p.trains),
       keyHint: keys[p.id]?.key ? keys[p.id].key.slice(-4) : '', base: p.needsBase ? keys[p.id]?.base || '' : undefined,
-      models: m.list, error: badKeys.has(p.id) ? 'Ключ не подошёл. Замените его.' : ready && p.kind !== 'local' ? m.error || '' : '',
-      closed: Boolean(m.closed || pause?.closed), viaProxy: Boolean(p.base && !p.needsBase && viaProxy(p.base)), quota: quotaOf(p, m.list.length), pause: pause ? { until: pause.until, reason: pause.reason } : null,
+      models: m.list, error: badKeys.has(p.id) ? tr('Ключ не подошёл. Замените его.') : ready && p.kind !== 'local' ? m.error || '' : '',
+      closed: Boolean(m.closed || pause?.closed), viaProxy: Boolean(p.base && !p.needsBase && viaProxy(p.base)), quota: quotaOf(p, m.list.length), pause: pause ? { until: pause.until, reason: tr(pause.reason) } : null,
     };
   }));
 }
@@ -741,7 +743,7 @@ export { finish };
 
 async function saveKey(req, res, id) {
   const p = byId.get(id);
-  if (!p || p.noKey) return sendError(res, 404, 'Такого источника нет');
+  if (!p || p.noKey) return sendError(res, 404, tr('Такого источника нет'));
   const forget = () => {
     badKeys.delete(id);
     modelCache.delete(id);
@@ -758,19 +760,19 @@ async function saveKey(req, res, id) {
   const key = String(b.key || '').trim();
   const next = {};
   if (key || !p.needsBase) {
-    if (!/^[\x21-\x7e]{6,600}$/.test(key)) return sendError(res, 400, 'Это не похоже на ключ: проверьте, что скопировали его целиком и без пробелов');
+    if (!/^[\x21-\x7e]{6,600}$/.test(key)) return sendError(res, 400, tr('Это не похоже на ключ: проверьте, что скопировали его целиком и без пробелов'));
     next.key = key;
   }
   if (p.needsAccount) {
     next.account = String(b.account || '').trim();
-    if (!/^[a-f0-9]{32}$/i.test(next.account)) return sendError(res, 400, 'Account ID состоит из 32 символов: цифр и букв a–f');
+    if (!/^[a-f0-9]{32}$/i.test(next.account)) return sendError(res, 400, tr('Account ID состоит из 32 символов: цифр и букв a–f'));
   }
   if (p.needsBase) {
     try {
       const u = new URL(String(b.base || '').trim());
       if (!/^https?:$/.test(u.protocol)) throw 0;
       next.base = u.href.replace(/\/+$/, '');
-    } catch { return sendError(res, 400, 'Укажите адрес целиком, например http://127.0.0.1:8080/v1'); }
+    } catch { return sendError(res, 400, tr('Укажите адрес целиком, например http://127.0.0.1:8080/v1')); }
   }
 
   const before = keys[id];
@@ -780,7 +782,7 @@ async function saveKey(req, res, id) {
   let bad = '';
   let checked = false;
   let closed = false;
-  const look = async (r) => { closed = !r.ok && isClosed(p, new UpstreamError(r.status, await r.text())); if (!closed && (r.status === 401 || r.status === 403)) bad = 'Ключ не подошёл. Скопируйте его ещё раз целиком.'; checked = r.ok; };
+  const look = async (r) => { closed = !r.ok && isClosed(p, new UpstreamError(r.status, await r.text())); if (!closed && (r.status === 401 || r.status === 403)) bad = tr('Ключ не подошёл. Скопируйте его ещё раз целиком.'); checked = r.ok; };
   try {
     if (p.verifyUrl) {
       await look(await get(p.verifyUrl, { headers: authHeaders(p), signal: AbortSignal.timeout(12_000) }));
@@ -789,7 +791,7 @@ async function saveKey(req, res, id) {
     } else {
       const m = await getModels(p);
       closed = Boolean(m.closed);
-      if (closed) { /* ключ тут ни при чём */ } else if (m.status === 401 || m.status === 403 || (m.status === 400 && id === 'google')) bad = 'Ключ не подошёл. Скопируйте его ещё раз целиком.';
+      if (closed) { /* ключ тут ни при чём */ } else if (m.status === 401 || m.status === 403 || (m.status === 400 && id === 'google')) bad = tr('Ключ не подошёл. Скопируйте его ещё раз целиком.');
       checked = !m.error && !p.publicModels && !p.models && !p.keyless;
     }
   } catch { /* нет связи: сохраним, проверится при первом запросе */ }
@@ -810,12 +812,12 @@ async function saveNet(b) {
   const next = { mode };
   if (typeof b.url === 'string' && b.url.trim()) {
     const px = parseProxy(b.url);
-    if (!px) throw Object.assign(new Error('Не похоже на адрес прокси. Пример: socks5://127.0.0.1:1080 или http://логин:пароль@адрес:порт'), { http: 400 });
+    if (!px) throw Object.assign(new Error(tr('Не похоже на адрес прокси. Пример: socks5://127.0.0.1:1080 или http://логин:пароль@адрес:порт')), { http: 400 });
     // Не сохраняем то, что не работает
     try { (await openTunnel(px, 'openrouter.ai', 443, 9000)).destroy(); } catch (e) { throw Object.assign(new Error(e.message), { http: 400 }); }
     next.url = px.id.replace(/^socks:/, 'socks5:');
   } else if (b.url === '') next.url = '';
-  if (mode === 'own' && !next.url && !keys['my-proxy']?.key) throw Object.assign(new Error('Сначала укажите адрес прокси'), { http: 400 });
+  if (mode === 'own' && !next.url && !keys['my-proxy']?.key) throw Object.assign(new Error(tr('Сначала укажите адрес прокси')), { http: 400 });
   setNet(next); freshen();
 }
 // Кто открывается, а кто нет. Лимиты не тратим: просим только список моделей
@@ -846,7 +848,7 @@ async function readRaw(req, limit = 20_000_000) {
   let size = 0;
   for await (const c of req) {
     size += c.length;
-    if (size > limit) throw Object.assign(new Error('Слишком большой запрос'), { http: 413 });
+    if (size > limit) throw Object.assign(new Error(tr('Слишком большой запрос')), { http: 413 });
     parts.push(c);
   }
   return Buffer.concat(parts);
@@ -859,7 +861,7 @@ async function readBody(req) {
     const j = JSON.parse(raw.toString('utf8'));
     if (j && typeof j === 'object') return j;
   } catch { /* ниже */ }
-  throw Object.assign(new Error('Ожидался JSON'), { http: 400 });
+  throw Object.assign(new Error(tr('Ожидался JSON')), { http: 400 });
 }
 
 const FILES = {
@@ -880,7 +882,7 @@ function isForeign(req) {
 
 const handler = async (req, res) => {
   try {
-    if (isForeign(req)) return sendError(res, 403, 'Запрос с чужого адреса отклонён');
+    if (isForeign(req)) return sendError(res, 403, tr('Запрос с чужого адреса отклонён'));
     const { pathname } = new URL(req.url, 'http://localhost');
     if (req.method === 'GET' && FILES[pathname]) {
       const [file, type] = FILES[pathname];
@@ -888,11 +890,14 @@ const handler = async (req, res) => {
         'content-type': `${type}; charset=utf-8`, 'cache-control': 'no-cache', 'x-content-type-options': 'nosniff',
         'content-security-policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
       });
-      return res.end(fs.readFileSync(path.join(ROOT, 'public', file)));
+      const body = fs.readFileSync(path.join(ROOT, 'public', file));
+      return res.end(pathname === '/' ? pageHtml(body.toString()) : body);
     }
+    if (pathname === '/lang.js' && req.method === 'GET') { res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }); return res.end(pageScript()); }
+    if (pathname === '/api/lang' && req.method === 'POST') { setLang((await readBody(req)).lang); chats.events.emit('lang', lang()); return send(res, 200, { lang: lang() }); }
     if (req.method === 'GET' && pathname === '/api/state') return send(res, 200, await state());
     if (pathname === '/api/net') {
-      if (req.phone && req.method !== 'GET') return sendError(res, 403, 'Прокси меняется только на компьютере');
+      if (req.phone && req.method !== 'GET') return sendError(res, 403, tr('Прокси меняется только на компьютере'));
       if (req.method === 'POST') await saveNet(await readBody(req));
       return send(res, 200, await netState());
     }
@@ -918,12 +923,12 @@ const handler = async (req, res) => {
     if (pathname === '/api/families' && req.method === 'GET') return send(res, 200, await families());
     if (req.method === 'GET' && pathname === '/api/usage') {
       const u = spend.report();
-      return send(res, 200, { ...u, chats: u.chats.map((c) => ({ ...c, title: chats.title(c.id) || 'Удалённый чат' })) });
+      return send(res, 200, { ...u, chats: u.chats.map((c) => ({ ...c, title: chats.title(c.id) || tr('Удалённый чат') })) });
     }
     if (pathname.startsWith('/preview/') && req.method === 'GET') {
       // Страницы от модели живут отдельно: своих данных программы не видят и в сеть ничего не отправляют
       const page = chats.pageFile(pathname.slice(9));
-      if (!page) return sendError(res, 404, 'Страница не найдена');
+      if (!page) return sendError(res, 404, tr('Страница не найдена'));
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'content-security-policy': "sandbox allow-scripts allow-modals allow-pointer-lock; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://unpkg.com; style-src 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://unpkg.com; font-src data: https://fonts.gstatic.com https://cdn.jsdelivr.net; img-src data: blob:; media-src data: blob:; form-action 'none'; base-uri 'none'" });
       return res.end(fs.readFileSync(page));
     }
@@ -935,16 +940,16 @@ const handler = async (req, res) => {
       // Сканы: страницу-картинку переписывает в текст модель, которая видит
       const { pages = [] } = await readBody(req);
       const list = pages.slice(0, 12).filter((x) => /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(x));
-      if (!list.length) return sendError(res, 400, 'Нет страниц для распознавания');
+      if (!list.length) return sendError(res, 400, tr('Нет страниц для распознавания'));
       const text = []; const abort = AbortSignal.timeout(240_000);
-      const work = async (k) => { for (let i = k; i < list.length; i += 2) text[i] = (await think({ kind: 'scan', signal: abort, messages: [{ role: 'user', content: [{ type: 'text', text: 'Transcribe all text on this scanned page exactly, in its original language. Keep headings, lists and tables as Markdown. Write [неразборчиво] where you cannot read. Output only the text.' }, { type: 'image_url', image_url: { url: list[i] } }] }] })).message.content; };
+      const work = async (k) => { for (let i = k; i < list.length; i += 2) text[i] = (await think({ kind: 'scan', signal: abort, messages: [{ role: 'user', content: [{ type: 'text', text: `Transcribe all text on this scanned page exactly, in its original language. Keep headings, lists and tables as Markdown. Write [${tr('неразборчиво')}] where you cannot read. Output only the text.` }, { type: 'image_url', image_url: { url: list[i] } }] }] })).message.content; };
       await Promise.all([work(0), work(1)]);
-      return send(res, 200, { text: text.map((t, i) => `[Страница ${i + 1} из ${list.length}]\n${t}`).join('\n\n') });
+      return send(res, 200, { text: text.map((t, i) => tr`[Страница ${i + 1} из ${list.length}]\n${t}`).join('\n\n') });
     }
     const made = /^\/made\/([0-9a-f-]{36})\/(\d+)$/.exec(pathname);
     if (made && req.method === 'GET') {
       const f = chats.madeFile(made[1], made[2]);
-      if (!f || !fs.existsSync(f.path)) return sendError(res, 404, 'Файл перенесён или удалён');
+      if (!f || !fs.existsSync(f.path)) return sendError(res, 404, tr('Файл перенесён или удалён'));
       res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(f.name)}`, 'x-content-type-options': 'nosniff' });
       return res.end(fs.readFileSync(f.path));
     }
@@ -956,15 +961,15 @@ const handler = async (req, res) => {
       res.writeHead(m ? 206 : 200, { 'content-type': 'video/mp4', 'accept-ranges': 'bytes', 'content-length': to - from + 1, ...(m && { 'content-range': `bytes ${from}-${to}/${size}` }), 'x-content-type-options': 'nosniff' });
       return fs.createReadStream(clip, { start: from, end: to }).pipe(res);
     }
-    if (pathname.startsWith('/api/videos/') && req.method === 'DELETE') return videos.remove(pathname.slice(12)) ? send(res, 200, { ok: true }) : sendError(res, 404, 'Видео не найдено');
+    if (pathname.startsWith('/api/videos/') && req.method === 'DELETE') return videos.remove(pathname.slice(12)) ? send(res, 200, { ok: true }) : sendError(res, 404, tr('Видео не найдено'));
     if (pathname === '/api/images') {
       if (req.method === 'GET') return send(res, 200, { engines: images.engines(), items: images.list(), videos: videos.list(), canVideo: videos.ready() });
       if (req.method === 'POST') return send(res, 202, images.create(await readBody(req)));
     }
     const im = pathname.match(/^\/api\/images\/([0-9a-f-]{36})$/);
-    if (im && req.method === 'GET') { const j = images.get(im[1]); return j ? send(res, 200, j) : sendError(res, 404, 'Рисунок не найден'); }
+    if (im && req.method === 'GET') { const j = images.get(im[1]); return j ? send(res, 200, j) : sendError(res, 404, tr('Рисунок не найден')); }
     if (im && req.method === 'POST') { images.cancel(im[1]); return send(res, 200, { ok: true }); }
-    if (im && req.method === 'DELETE') return images.remove(im[1]) ? send(res, 200, { ok: true }) : sendError(res, 404, 'Рисунок не найден');
+    if (im && req.method === 'DELETE') return images.remove(im[1]) ? send(res, 200, { ok: true }) : sendError(res, 404, tr('Рисунок не найден'));
     const file = req.method === 'GET' && pathname.startsWith('/images/') && images.file(pathname.slice(8));
     if (file) {
       res.writeHead(200, { 'content-type': `image/${path.extname(file).slice(1).replace('jpg', 'jpeg')}`, 'cache-control': 'private, max-age=31536000, immutable', 'x-content-type-options': 'nosniff' });
@@ -977,10 +982,10 @@ const handler = async (req, res) => {
       const all = await Promise.all(PROVIDERS.map(async (p) => (await getModels(p)).list.map((id) => ({ id: `${p.id}/${id}`, object: 'model', owned_by: p.id }))));
       return send(res, 200, { object: 'list', data: [{ id: 'auto', object: 'model', owned_by: 'local' }, ...all.flat()] });
     }
-    sendError(res, 404, 'Нет такой страницы');
+    sendError(res, 404, tr('Нет такой страницы'));
   } catch (e) {
     if (!e.http) console.error(e);
-    sendError(res, e.http || 500, e.message || 'Внутренняя ошибка, подробности в окне сервера');
+    sendError(res, e.http || 500, e.message || tr('Внутренняя ошибка, подробности в окне сервера'));
   }
 };
 export const server = http.createServer(handler);
@@ -1043,11 +1048,11 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK']) process.on(s, () => { chats.stopAll(); finish(); process.exit(0); });
   server.on('error', (e) => {
     if (e.code !== 'EADDRINUSE') throw e;
-    console.log(`Порт ${PORT} занят. Скорее всего, программа уже запущена: ${url}`);
+    console.log(tr`Порт ${PORT} занят. Скорее всего, программа уже запущена: ${url}`);
     open();
   });
   server.listen(PORT, '127.0.0.1', () => {
-    console.log(`Готово: ${url}\nЧтобы остановить, закройте это окно.`);
+    console.log(tr`Готово: ${url}\nЧтобы остановить, закройте это окно.`);
     warmUp();
     open();
   });

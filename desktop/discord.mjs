@@ -1,6 +1,7 @@
 // Показывает Rafferty AI в профиле Discord. Только чем программа занята, без тем, вопросов и имён файлов
 import net from 'node:net';
 import crypto from 'node:crypto';
+import { plain } from './updater.mjs';
 
 // Номер приложения с discord.com/developers. Это не секрет: он виден всем, у кого включён показ
 export const APP_ID = '901796619027095572';
@@ -19,7 +20,7 @@ const DOING = {
 const pretty = (via) => String(via || '').split('/').pop().replace(/[:-]free$/i, '').split(/[-_: ]+/).map((w) => (/^(gpt|oss|glm|vl|\d+b|a\d+b)$/i.test(w) ? w.toUpperCase() : w.charAt(0).toUpperCase() + w.slice(1))).join(' ').slice(0, 60);
 
 // Из событий чата складывает одну короткую строку
-export function createStory(began = Date.now()) {
+export function createStory(began = Date.now(), tr = plain) {
   const chats = new Map();
   return {
     take(e) {
@@ -37,8 +38,8 @@ export function createStory(began = Date.now()) {
       const via = pretty([...chats.values()].filter((c) => c.via).sort((a, b) => b.at - a.at)[0]?.via);
       const details = !busy ? 'Все ИИ в одном окне' : busy.voice ? 'Разговаривает голосом' : DOING[busy.tool] || 'Думает над ответом';
       return { idle: !busy, show: {
-        type: 0, details, ...(via && { state: `Модель ${via}` }), timestamps: { start: Math.floor(began / 1000) },
-        assets: busy ? { large_image: gif(SCENE[details] || 'think'), large_text: details, small_image: `${IMAGES}/discord.png?v=3`, small_text: 'Rafferty AI' } : { large_image: gif('idle'), large_text: 'Rafferty AI' }, buttons: [{ label: 'Скачать Rafferty AI', url: PAGE }], instance: false,
+        type: 0, details: tr(details), ...(via && { state: tr`Модель ${via}` }), timestamps: { start: Math.floor(began / 1000) },
+        assets: busy ? { large_image: gif(SCENE[details] || 'think'), large_text: tr(details), small_image: `${IMAGES}/discord.png?v=3`, small_text: 'Rafferty AI' } : { large_image: gif('idle'), large_text: 'Rafferty AI' }, buttons: [{ label: tr('Скачать Rafferty AI'), url: PAGE }], instance: false,
       } };
     },
   };
@@ -46,7 +47,7 @@ export function createStory(began = Date.now()) {
 
 const pack = (op, data) => { const body = Buffer.from(JSON.stringify(data)); const head = Buffer.alloc(8); head.writeInt32LE(op, 0); head.writeInt32LE(body.length, 4); return Buffer.concat([head, body]); };
 
-export function createDiscord({ id = APP_ID, pid = process.pid, pipe = (n) => `\\\\?\\pipe\\discord-ipc-${n}`, gap = GAP, retry = 20_000 } = {}) {
+export function createDiscord({ id = APP_ID, pid = process.pid, pipe = (n) => `\\\\?\\pipe\\discord-ipc-${n}`, gap = GAP, retry = 20_000, tr = plain } = {}) {
   let on = false; let socket = null; let ready = false; let want = null; let sent = ''; let last = 0; let timer; let again; let error = '';
   const push = () => {
     clearTimeout(timer);
@@ -75,7 +76,7 @@ export function createDiscord({ id = APP_ID, pid = process.pid, pipe = (n) => `\
         try { m = JSON.parse(buf.subarray(8, 8 + size)); } catch { /* пропустим */ }
         buf = buf.subarray(8 + size);
         if (op === 3) s.write(pack(4, m));
-        else if (op === 2) { error = m.message || 'Discord закрыл связь'; s.end(); } else if (m.evt === 'READY') { ready = true; error = ''; push(); } else if (m.evt === 'ERROR') error = m.data?.message || 'Discord не принял показ';
+        else if (op === 2) { error = m.message || tr('Discord закрыл связь'); s.end(); } else if (m.evt === 'READY') { ready = true; error = ''; push(); } else if (m.evt === 'ERROR') error = m.data?.message || tr('Discord не принял показ');
       }
     });
     s.on('error', () => {});

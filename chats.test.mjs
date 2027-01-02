@@ -12,6 +12,7 @@ import { familyKey, buildScores } from './ranking.mjs';
 import { checkFolder, findApp, isTerminal } from './work.mjs';
 import { isPrivate, readPage } from './web.mjs';
 
+process.env.RAFFERTY_LANG = 'ru';
 const dir = fs.realpathSync(fs.mkdtempSync(path.join(import.meta.dirname, '.test-')));
 test.after(() => fs.rmSync(dir, { recursive: true, force: true }));
 const call = (name, args) => ({ role: 'assistant', content: '', tool_calls: [{ id: crypto.randomUUID(), type: 'function', function: { name, arguments: JSON.stringify(args) } }] });

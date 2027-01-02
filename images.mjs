@@ -4,6 +4,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { get } from './net.mjs';
 import { installed, drawLocal } from './offline.mjs';
+import { tr } from './lang.mjs';
 
 const HORDE = 'https://aihorde.net/api/v2';
 const HORDE_HEADERS = { 'content-type': 'application/json', apikey: '0000000000', 'client-agent': 'local-ai-chat:1.0:none' };
@@ -19,10 +20,10 @@ export function createImages({ dataDir, getKey, translate, readJson, writeJson }
   const jobs = new Map();
 
   const engines = () => [
-    { id: 'cloudflare', name: 'FLUX.1 Schnell', where: 'Cloudflare', ready: Boolean(getKey('cloudflare')?.key), note: 'Несколько секунд, только квадрат', edit: false },
-    { id: 'agnes', name: 'Agnes Image', where: 'Agnes AI', ready: Boolean(getKey('agnes')?.key), note: 'Бесплатно, любая форма, умеет менять фото', edit: true },
-    { id: 'local', name: 'FLUX.2 Klein', where: 'Этот компьютер', ready: installed().images, note: 'Без лимитов и интернета, умеет менять фото', edit: true },
-    { id: 'horde', name: 'AI Horde', where: 'Онлайн без ключа', ready: true, note: 'Компьютеры добровольцев, часто занято', edit: false },
+    { id: 'cloudflare', name: 'FLUX.1 Schnell', where: 'Cloudflare', ready: Boolean(getKey('cloudflare')?.key), note: tr('Несколько секунд, только квадрат'), edit: false },
+    { id: 'agnes', name: 'Agnes Image', where: 'Agnes AI', ready: Boolean(getKey('agnes')?.key), note: tr('Бесплатно, любая форма, умеет менять фото'), edit: true },
+    { id: 'local', name: 'FLUX.2 Klein', where: tr('Этот компьютер'), ready: installed().images, note: tr('Без лимитов и интернета, умеет менять фото'), edit: true },
+    { id: 'horde', name: 'AI Horde', where: tr('Онлайн без ключа'), ready: true, note: tr('Компьютеры добровольцев, часто занято'), edit: false },
   ];
 
   const draw = {
@@ -31,31 +32,31 @@ export function createImages({ dataDir, getKey, translate, readJson, writeJson }
       return drawLocal({ prompt, width, height, reference }, report, signal);
     },
     async cloudflare({ prompt }, report, signal) {
-      report('Рисуем', null);
+      report(tr('Рисуем'), null);
       const k = getKey('cloudflare');
       const r = await get(`https://api.cloudflare.com/client/v4/accounts/${k.account}/ai/run/@cf/black-forest-labs/flux-1-schnell`, {
         method: 'POST', signal: AbortSignal.any([signal, AbortSignal.timeout(90_000)]),
         headers: { authorization: `Bearer ${k.key}`, 'content-type': 'application/json' }, body: JSON.stringify({ prompt: await translate(prompt), steps: 6 }),
       });
       const j = await r.json();
-      if (!r.ok || !j.result?.image) throw new Error(j.errors?.[0]?.message || `Ошибка ${r.status}`);
+      if (!r.ok || !j.result?.image) throw new Error(j.errors?.[0]?.message || tr`Ошибка ${r.status}`);
       return Buffer.from(j.result.image, 'base64');
     },
     async agnes({ prompt, size, reference }, report, signal) {
-      report('Рисуем', null);
+      report(tr('Рисуем'), null);
       const r = await get('https://apihub.agnes-ai.com/v1/images/generations', {
         method: 'POST', signal: AbortSignal.any([signal, AbortSignal.timeout(120_000)]), headers: { authorization: `Bearer ${getKey('agnes').key}`, 'content-type': 'application/json' },
         body: JSON.stringify({ model: 'agnes-image-2.0-flash', prompt: await translate(prompt), size: { square: '1024x1024', wide: '1024x768', tall: '768x1024' }[size], ...(reference ? { extra_body: { image: [reference], response_format: 'b64_json' } } : { return_base64: true }) }),
       });
       const j = await r.json();
       const g = j.data?.[0];
-      if (!r.ok || !g) throw new Error(j.error?.message || `Ошибка ${r.status}`);
+      if (!r.ok || !g) throw new Error(j.error?.message || tr`Ошибка ${r.status}`);
       if (g.b64_json) return Buffer.from(g.b64_json, 'base64');
-      if (!/^https:\/\//.test(g.url || '')) throw new Error('Сервис не отдал картинку');
+      if (!/^https:\/\//.test(g.url || '')) throw new Error(tr('Сервис не отдал картинку'));
       return Buffer.from(await (await get(g.url, { signal })).arrayBuffer());
     },
     async horde({ prompt, size }, report, signal) {
-      report('Встаём в очередь', null);
+      report(tr('Встаём в очередь'), null);
       const [width, height] = SIZES.horde[size];
       const r = await get(`${HORDE}/generate/async`, {
         method: 'POST', headers: HORDE_HEADERS, signal,
@@ -66,22 +67,22 @@ export function createImages({ dataDir, getKey, translate, readJson, writeJson }
         }),
       });
       const j = await r.json();
-      if (!r.ok) throw new Error(/anonymous/i.test(j.message) ? 'сейчас слишком много желающих, попробуйте позже' : j.message || `Ошибка ${r.status}`);
+      if (!r.ok) throw new Error(/anonymous/i.test(j.message) ? tr('сейчас слишком много желающих, попробуйте позже') : j.message || tr`Ошибка ${r.status}`);
       const cancel = () => get(`${HORDE}/generate/status/${j.id}`, { method: 'DELETE', headers: HORDE_HEADERS }).catch(() => {});
       const deadline = Date.now() + 15 * 60_000;
       for (;;) {
         await new Promise((ok) => setTimeout(ok, 4000));
-        if (signal.aborted) { await cancel(); throw new Error('Отменено'); }
+        if (signal.aborted) { await cancel(); throw new Error(tr('Отменено')); }
         const s = await (await get(`${HORDE}/generate/check/${j.id}`, { headers: HORDE_HEADERS })).json();
-        if (s.faulted || s.is_possible === false) throw new Error('Сейчас некому нарисовать, попробуйте позже');
+        if (s.faulted || s.is_possible === false) throw new Error(tr('Сейчас некому нарисовать, попробуйте позже'));
         if (s.done) break;
-        if (Date.now() > deadline) { await cancel(); throw new Error('Очередь слишком длинная'); }
-        const wait = s.wait_time > 60 ? `около ${Math.ceil(s.wait_time / 60)} мин` : 'меньше минуты';
-        report(s.processing ? 'Рисуем' : `В очереди, ${wait}`, null);
+        if (Date.now() > deadline) { await cancel(); throw new Error(tr('Очередь слишком длинная')); }
+        const wait = s.wait_time > 60 ? tr`около ${Math.ceil(s.wait_time / 60)} мин` : tr('меньше минуты');
+        report(s.processing ? tr('Рисуем') : tr`В очереди, ${wait}`, null);
       }
       const done = await (await get(`${HORDE}/generate/status/${j.id}`, { headers: HORDE_HEADERS })).json();
       const g = done.generations?.[0];
-      if (!g?.img || g.censored) throw new Error('Сервис не отдал картинку');
+      if (!g?.img || g.censored) throw new Error(tr('Сервис не отдал картинку'));
       return Buffer.from(g.img, 'base64');
     },
   };
@@ -91,17 +92,17 @@ export function createImages({ dataDir, getKey, translate, readJson, writeJson }
   function create({ prompt, engine = 'auto', size = 'square', reference }) {
     const bad = (m) => { throw Object.assign(new Error(m), { http: 400 }); };
     prompt = String(prompt || '').trim();
-    if (!prompt) bad('Опишите, что нарисовать');
-    if (!SIZES.local[size]) bad('Неизвестный размер');
-    if (reference && !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(reference)) bad('Не удалось прочитать фото');
+    if (!prompt) bad(tr('Опишите, что нарисовать'));
+    if (!SIZES.local[size]) bad(tr('Неизвестный размер'));
+    if (reference && !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(reference)) bad(tr('Не удалось прочитать фото'));
     const ready = engines().filter((e) => e.ready);
     let list = engine === 'auto' ? [...ready].sort((a, b) => (size === 'square' ? 0 : (a.id === 'cloudflare') - (b.id === 'cloudflare'))) : ready.filter((e) => e.id === engine);
     if (reference) list = list.filter((e) => e.edit);
-    if (!list.length) bad(reference ? 'Чтобы менять фото, подключите бесплатный Agnes AI или установите рисование без интернета в настройках' : 'Этот способ рисования не подключён');
+    if (!list.length) bad(reference ? tr('Чтобы менять фото, подключите бесплатный Agnes AI или установите рисование без интернета в настройках') : tr('Этот способ рисования не подключён'));
 
     const id = crypto.randomUUID();
     const ctrl = new AbortController();
-    const job = { id, status: 'working', stage: 'Начинаем', progress: null, started: Date.now(), ctrl };
+    const job = { id, status: 'working', stage: tr('Начинаем'), progress: null, started: Date.now(), ctrl };
     jobs.set(id, job);
     (async () => {
       const errors = [];
@@ -110,7 +111,7 @@ export function createImages({ dataDir, getKey, translate, readJson, writeJson }
           job.engine = e.name;
           const buf = await draw[e.id]({ prompt, size, reference }, (stage, progress) => { job.stage = stage; job.progress = progress; }, ctrl.signal);
           const ext = kindOf(buf);
-          if (!ext) throw new Error('Пришла не картинка');
+          if (!ext) throw new Error(tr('Пришла не картинка'));
           const file = `${id}.${ext}`;
           fs.writeFileSync(path.join(dir, file), buf);
           const item = { id, file, prompt, engine: e.name, where: e.where, created: Date.now(), ms: Date.now() - job.started };

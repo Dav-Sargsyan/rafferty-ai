@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { tr } from './lang.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SKIP = /^(node_modules|\.git|\.venv|venv|__pycache__|dist|build|\.next|target)$/;
@@ -15,11 +16,11 @@ export const DANGER = /\b(format|diskpart|bcdedit|vssadmin|cipher|reg(\.exe)?\s+
 // ---------- границы папки ----------
 export function checkFolder(folder) {
   const full = path.resolve(String(folder || ''));
-  if (!folder || !fs.existsSync(full) || !fs.statSync(full).isDirectory()) throw fail('Выберите существующую папку');
+  if (!folder || !fs.existsSync(full) || !fs.statSync(full).isDirectory()) throw fail(tr('Выберите существующую папку'));
   const real = fs.realpathSync(full);
   const low = real.toLowerCase();
   const closed = [process.env.SystemRoot, process.env.ProgramFiles, process.env['ProgramFiles(x86)'], process.env.ProgramData, process.env.APPDATA, process.env.LOCALAPPDATA].filter(Boolean).map((x) => x.toLowerCase());
-  if (path.parse(real).root === real || low === (process.env.USERPROFILE || '').toLowerCase() || closed.some((c) => low === c || low.startsWith(c + path.sep))) throw fail('Это системная или слишком большая папка. Выберите отдельную папку');
+  if (path.parse(real).root === real || low === (process.env.USERPROFILE || '').toLowerCase() || closed.some((c) => low === c || low.startsWith(c + path.sep))) throw fail(tr('Это системная или слишком большая папка. Выберите отдельную папку'));
   return real;
 }
 export function inside(folder, p) {
@@ -88,15 +89,15 @@ export class Screen {
       let i;
       while ((i = buf.indexOf('\n')) >= 0) { const line = buf.slice(0, i); buf = buf.slice(i + 1); this.waiting.shift()?.ok(line); }
     });
-    const dead = () => { this.closed = true; for (const w of this.waiting.splice(0)) w.no(new Error('Управление компьютером отключилось')); };
+    const dead = () => { this.closed = true; for (const w of this.waiting.splice(0)) w.no(new Error(tr('Управление компьютером отключилось'))); };
     this.child.on('exit', dead);
     this.child.on('error', dead);
     this.child.stdin.on('error', () => {});
   }
   async send(cmd) {
-    if (this.closed) throw new Error('Управление компьютером отключилось');
+    if (this.closed) throw new Error(tr('Управление компьютером отключилось'));
     const line = await new Promise((ok, no) => {
-      const t = setTimeout(() => { this.close(); no(new Error('Компьютер не ответил за 40 секунд')); }, 40_000);
+      const t = setTimeout(() => { this.close(); no(new Error(tr('Компьютер не ответил за 40 секунд'))); }, 40_000);
       this.waiting.push({ ok: (v) => { clearTimeout(t); ok(v); }, no: (e) => { clearTimeout(t); no(e); } });
       this.child.stdin.write(`${JSON.stringify(cmd)}\n`);
     });

@@ -9,6 +9,7 @@ import { isDoc, readDoc } from './docs.mjs';
 import { docx, xlsx, pptx, html as pageOf } from './office.mjs';
 import { createSchedule, checkWhen, whenText } from './schedule.mjs';
 import { DANGER, Screen, checkFolder, cut, fail, findApp, inside, isTerminal, readText, replaceOnce, report, searchFiles, startCommand, walk } from './work.mjs';
+import { tr } from './lang.mjs';
 
 const MAX_STEPS = 80;
 const ROOM = 95_000; // столько символов переписки помещается в бесплатные лимиты
@@ -67,9 +68,9 @@ const COMPUTER = tool('computer', 'Act on the computer and see the result. Send 
 }, ['actions', 'what']);
 
 // По этим словам инструменты включаются сразу, без лишнего хода. Разрешение всё равно спросится
-const WANTS_SCREEN = /на (моём |моем |этом )?(компьютере|экране|рабочем столе)|(^|[.!?,]\s*|\sи\s)(открой|запусти|закрой|сверни|разверни|нажми|кликни|переключи|включи)\s|\b(open|launch|click|close) (the |my )?\w+|на калькуляторе|в (блокноте|пейнте|paint|проводнике|браузере|хроме|excel|word|спотифай|телеграм)/i;
-const WANTS_FILES = /файл|папк|скрипт|запусти (тест|команд)|напиши (код|программу|модуль|бота|функцию)|\.(js|mjs|ts|py|html|css|json|txt|md|cs|cpp|java|go|rs)\b|\b(file|folder|script|npm|python|git)\b/i;
-const WANTS_WEB = /(зайди|перейди|открой) (на|в) (сайт|страниц)|в браузере|заполни (форму|анкету)|на сайте .*(нажми|найди|закажи|выбери|купи)|(зайди|открой|перейди)[^.]{0,20}\b[\w-]+\.(ru|com|org|net|am|io|рф)\b/i;
+const WANTS_SCREEN = /на (моём |моем |этом )?(компьютере|экране|рабочем столе)|(^|[.!?,]\s*|\sи\s)(открой|запусти|закрой|сверни|разверни|нажми|кликни|переключи|включи)\s|\b(open|launch|click|close) (the |my )?\w+|on (my|this|the) (computer|pc|screen|desktop)|in (notepad|paint|file explorer|excel|word|spotify|telegram)\b|на калькуляторе|в (блокноте|пейнте|paint|проводнике|браузере|хроме|excel|word|спотифай|телеграм)/i;
+const WANTS_FILES = /файл|папк|скрипт|запусти (тест|команд)|напиши (код|программу|модуль|бота|функцию)|\.(js|mjs|ts|py|html|css|json|txt|md|cs|cpp|java|go|rs)\b|\b(files?|folders?|scripts?|npm|python|git)\b|\brun (the |my )?(tests?|commands?)\b|\bwrite (me )?(a |the |some )?(code|program|module|bot|function)\b/i;
+const WANTS_WEB = /(зайди|перейди|открой) (на|в) (сайт|страниц)|в браузере|заполни (форму|анкету)|на сайте .*(нажми|найди|закажи|выбери|купи)|(зайди|открой|перейди)[^.]{0,20}\b[\w-]+\.(ru|com|org|net|am|io|рф)\b|\b(go to|open|visit) (the |a |this )?(web ?site|web ?page|site)|\bin (the|a|my) browser|\bfill (in|out) (the|a|this) form|\bon (the|this) (web ?)?site .*(click|find|order|choose|buy)|\b(go to|open|visit) [^.]{0,20}\b[\w-]+\.(com|org|net|io|ru|co|dev|app)\b/i;
 // Нажатие на такую кнопку подтверждает человек, что бы ни было разрешено
 const RISKY = /купить|оплат|заказать|оформить|подтвердить|отправить|удалить|опубликовать|перевести|подписаться|\b(buy|pay|order|checkout|purchase|confirm|send|submit|delete|remove|publish|post|transfer|subscribe)\b/i;
 const PARALLEL = new Set(['web_search', 'read_page', 'list_files', 'read_file', 'search_files']);
@@ -88,7 +89,7 @@ export function createChats({ dataDir, readJson, writeJson, think, images, makeS
     try {
       const c = JSON.parse(fs.readFileSync(path.join(CHATS, f), 'utf8'));
       for (const i of c.log) { delete i.live; if (['run', 'ask'].includes(i.state)) i.state = 'stopped'; }
-      if (['user', 'step'].includes(c.log.at(-1)?.type)) c.log.push({ n: c.next++, at: c.updated, type: 'error', text: 'Программа закрылась раньше, чем пришёл ответ', retry: true });
+      if (['user', 'step'].includes(c.log.at(-1)?.type)) c.log.push({ n: c.next++, at: c.updated, type: 'error', text: tr('Программа закрылась раньше, чем пришёл ответ'), retry: true });
       chats.set(c.id, wake(c));
     } catch { /* повреждённый чат пропускаем, файл остаётся */ }
   }
@@ -103,13 +104,13 @@ export function createChats({ dataDir, readJson, writeJson, think, images, makeS
   const drop = (c, item) => { c.log = c.log.filter((x) => x !== item); emit(c, { drop: item.n }); };
   const setStatus = (c, s) => { if (c.status !== s) { c.status = s; touch(c); } };
   const projectOf = (c) => projects.find((p) => p.id === c.project);
-  const get = (id) => { const c = chats.get(id); if (!c) throw fail('Чат не найден', 404); return c; };
+  const get = (id) => { const c = chats.get(id); if (!c) throw fail(tr('Чат не найден'), 404); return c; };
 
   // ---------- рабочая папка ----------
   function workspace(c, make = false) {
     const own = c.folder || projectOf(c)?.folder;
     if (own) return checkFolder(own);
-    c.work ||= path.join(workRoot, `${c.title.replace(/[^\p{L}\p{N} _-]+/gu, '').trim().slice(0, 40) || 'Чат'} ${c.id.slice(0, 4)}`);
+    c.work ||= path.join(workRoot, `${c.title.replace(/[^\p{L}\p{N} _-]+/gu, '').trim().slice(0, 40) || tr('Чат')} ${c.id.slice(0, 4)}`);
     if (make) fs.mkdirSync(c.work, { recursive: true });
     return fs.existsSync(c.work) ? fs.realpathSync(c.work) : path.resolve(c.work);
   }
@@ -131,7 +132,7 @@ export function createChats({ dataDir, readJson, writeJson, think, images, makeS
   }
 
   // ---------- разрешения ----------
-  const stopped = () => Object.assign(new Error('Остановлено'), { stopped: true });
+  const stopped = () => Object.assign(new Error(tr('Остановлено')), { stopped: true });
   async function ask(c, item, patch = {}) {
     const a = await new Promise((ok) => { c.pending = { n: item.n, ok }; change(c, item, { state: 'ask', ...patch }); setStatus(c, 'waiting'); });
     if (c.ctrl.signal.aborted) throw stopped();
@@ -200,13 +201,13 @@ export function createChats({ dataDir, readJson, writeJson, think, images, makeS
         const j = images.get(job.id);
         if (c.ctrl.signal.aborted) { images.cancel(job.id); throw stopped(); }
         if (j.status === 'done') { change(c, item, { image: j.item }); return 'The picture is drawn and already visible to the user. Do not describe a link to it.'; }
-        if (j.status !== 'working') throw new Error(j.error || 'Не получилось нарисовать');
+        if (j.status !== 'working') throw new Error(j.error || tr('Не получилось нарисовать'));
         if (item.stage !== j.stage || item.progress !== j.progress) change(c, item, { stage: j.stage, progress: j.progress, size: a.size || 'square' });
         await wait(c, 400);
       }
     },
     async make_video(c, a, item) {
-      if (!videos?.ready()) throw new Error('Для видео нужен бесплатный ключ Agnes AI: Настройки, Сервисы');
+      if (!videos?.ready()) throw new Error(tr('Для видео нужен бесплатный ключ Agnes AI: Настройки, Сервисы'));
       const v = await videos.make({ prompt: a.prompt, seconds: a.seconds, shape: a.shape }, c.ctrl.signal, (stage, progress) => { if (item.stage !== stage || item.progress !== progress) change(c, item, { stage, progress, size: a.shape || 'wide' }); });
       change(c, item, { video: v });
       return 'The video is ready and already visible to the user.';
@@ -214,7 +215,7 @@ export function createChats({ dataDir, readJson, writeJson, think, images, makeS
     async make_document(c, a, item) {
       const ext = { word: 'docx', excel: 'xlsx', powerpoint: 'pptx', pdf: 'pdf' }[a.kind];
       if (!ext) throw new Error('Unknown kind of document');
-      const name = String(a.name || 'Документ').replace(/\.(docx|xlsx|pptx|pdf)$/i, '').replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ').replace(/^[.\s]+|[.\s]+$/g, '').slice(0, 80) || 'Документ';
+      const name = String(a.name || tr('Документ')).replace(/\.(docx|xlsx|pptx|pdf)$/i, '').replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ').replace(/^[.\s]+|[.\s]+$/g, '').slice(0, 80) || tr('Документ');
       if (['word', 'pdf'].includes(a.kind) && !String(a.text || '').trim()) throw new Error('Put the whole document into text');
       let data;
       if (ext === 'pdf') { const p = print(); if (!p) throw new Error('PDF is made only in the installed app. Make a Word file instead.'); data = await p(pageOf(a.text, name)); } else data = ext === 'docx' ? docx(a.text) : ext === 'xlsx' ? xlsx(a.sheets) : pptx(a.slides, a.color);
@@ -245,10 +246,10 @@ export function createChats({ dataDir, readJson, writeJson, think, images, makeS
       c.granted.add('browser');
       const list = (a.actions || []).slice(0, 20);
       const risky = list.filter((x) => ['click', 'press'].includes(x.type)).map((x) => c.page?.elements[x.element]?.name).find((n) => n && RISKY.test(n));
-      if (risky) { change(c, item, { risk: `Нажать «${risky.slice(0, 60)}» на сайте ${c.page.host}` }); await permit(c, item, 'risk', true); }
+      if (risky) { change(c, item, { risk: tr`Нажать «${risky.slice(0, 60)}» на сайте ${c.page.host}` }); await permit(c, item, 'risk', true); }
       return seenPage(c, item, await surf().act(list, { picture: Boolean(a.screenshot), signal: c.ctrl.signal }), '');
     },
-    async show_page(c, a, item) { const id = crypto.randomUUID(); fs.writeFileSync(path.join(PAGES, `${id}.html`), String(a.html)); change(c, item, { page: { id, title: String(a.title || 'Страница').slice(0, 80) } }); return 'The page is open next to the chat.'; },
+    async show_page(c, a, item) { const id = crypto.randomUUID(); fs.writeFileSync(path.join(PAGES, `${id}.html`), String(a.html)); change(c, item, { page: { id, title: String(a.title || tr('Страница')).slice(0, 80) } }); return 'The page is open next to the chat.'; },
     async update_plan(c, a, item) { c.plan = (a.items || []).slice(0, 20).map((i) => ({ text: String(i.text).slice(0, 160), done: Boolean(i.done) })); drop(c, item); touch(c); return 'Plan updated'; },
     async ask_user(c, a, item) { const r = await ask(c, item, { question: a.question, options: (a.options || []).slice(0, 4).map(String) }); change(c, item, { state: 'done', answer: r.text || '' }); return `The user answered: ${r.text || '(no answer)'}`; },
     async remember(c, a, item) {
@@ -281,7 +282,7 @@ export function createChats({ dataDir, readJson, writeJson, think, images, makeS
       c.granted.add('screen'); // одно разрешение на весь ответ
       const hand = await hands(c);
       const risky = (a.actions || []).filter((x) => /click/.test(x.type)).map((x) => c.state?.elements[x.element]?.name).find((n) => n && RISKY.test(n));
-      if (risky) { change(c, item, { risk: `Нажать «${risky.slice(0, 60)}» в окне «${String(c.state.window).slice(0, 60)}»` }); await permit(c, item, 'risk', true); }
+      if (risky) { change(c, item, { risk: tr`Нажать «${risky.slice(0, 60)}» в окне «${String(c.state.window).slice(0, 60)}»` }); await permit(c, item, 'risk', true); }
       const list = []; let problem = '';
       for (const x of (a.actions || []).slice(0, 25)) { try { list.push(await toHands(c, hand, x)); } catch (e) { problem = e.message; break; } }
       const s = await hand.send(list.length ? { do: 'act', actions: list, picture: Boolean(a.screenshot) } : { do: 'look', picture: Boolean(a.screenshot) });
@@ -370,7 +371,7 @@ export function createChats({ dataDir, readJson, writeJson, think, images, makeS
       c.voice ? 'The user is talking to you by voice and will hear the answer. Reply in one to three short spoken sentences, no lists, no Markdown, no links.' : '',
       c.use.browser ? 'In the browser: use element numbers, fill forms in one call. If the site asks to sign in, for a code or a captcha, use ask_user and ask the user to do it in the browser window.' : '',
       c.use.files ? `Working folder: ${workspace(c)}. Look at existing files first, make small edits, then run or test the result.` : '',
-      c.use.screen ? 'On the computer: send several actions in one call when you can, use element numbers, prefer keyboard shortcuts, ask for a screenshot only when elements are not enough. Example of one call: {"actions":[{"type":"open","target":"notepad"},{"type":"type","text":"Hello"},{"type":"keys","keys":"ctrl+s"}],"what":"Пишу заметку"}. Do the task with the programs the user named, not in your head. When the last result shows success, answer in one sentence.' : '',
+      c.use.screen ? 'On the computer: send several actions in one call when you can, use element numbers, prefer keyboard shortcuts, ask for a screenshot only when elements are not enough. Example of one call: {"actions":[{"type":"open","target":"notepad"},{"type":"type","text":"Hello"},{"type":"keys","keys":"ctrl+s"}],"what":"' + tr('Пишу заметку') + '"}. Do the task with the programs the user named, not in your head. When the last result shows success, answer in one sentence.' : '',
       RULES, p?.instructions ? `Project "${p.name}". Instructions of the user for it:\n${p.instructions}` : '', facts.length ? `What you remember about the user:\n${facts.map((f) => `- ${f.text}`).join('\n')}` : ''].filter(Boolean).join('\n\n');
   }
   const toolsFor = (c) => (c.voice ? [...WEB, BASE.find((t) => t.function.name === 'remember'), BASE.find((t) => t.function.name === 'schedule'), LOAD_SCREEN, ...(c.use.screen ? [COMPUTER] : [])]
@@ -389,7 +390,7 @@ export function createChats({ dataDir, readJson, writeJson, think, images, makeS
       const problems = j.ok === false ? (j.problems || []).map(String).filter(Boolean).slice(0, 6) : [];
       change(c, item, { state: 'done', via, problems });
       return problems;
-    } catch (e) { if (c.ctrl.signal.aborted) throw stopped(); change(c, item, { state: 'failed', error: 'Проверить не удалось, ответ оставлен как есть' }); return []; }
+    } catch (e) { if (c.ctrl.signal.aborted) throw stopped(); change(c, item, { state: 'failed', error: tr('Проверить не удалось, ответ оставлен как есть') }); return []; }
   }
 
   function pack(c, room = ROOM) {
@@ -461,7 +462,7 @@ export function createChats({ dataDir, readJson, writeJson, think, images, makeS
       if (only) await step(c, only, []);
       else for (let i = 0; ; i++) {
         for (const text of c.inbox.splice(0)) c.messages.push({ role: 'user', content: text });
-        if (i === MAX_STEPS) { add(c, { type: 'note', text: `Сделано ${MAX_STEPS} шагов подряд. Напишите «продолжай», если нужно дальше.` }); break; }
+        if (i === MAX_STEPS) { add(c, { type: 'note', text: tr`Сделано ${MAX_STEPS} шагов подряд. Напишите «продолжай», если нужно дальше.` }); break; }
         const tools = toolsFor(c);
         let live = null; let note = null; let draft = null;
         const speak = (key) => (piece) => { if (!piece) return; if (note) { drop(c, note); note = null; } live ??= add(c, { type: 'text', text: '', think: '', live: true }); live[key] += piece; emit(c, { n: live.n, [key]: piece }); };
@@ -470,7 +471,7 @@ export function createChats({ dataDir, readJson, writeJson, think, images, makeS
           r = await think({ messages: pack(c), retry: () => pack(c, ROOM / 3), small: () => pack(c, 16_000), onNote: (text) => { if (note) change(c, note, { text }); else note = add(c, { type: 'note', text }); }, tools, model: c.model === 'auto' && (c.effort === 'fast' || c.voice) ? 'auto/fast' : c.model, need: c.use.screen || c.use.browser ? 'screen' : c.use.files ? 'agent' : '', prefer: c.via, other: i ? '' : again, deep: c.effort === 'best' && !c.voice, chat: c.id, kind: i ? 'step' : 'chat', signal, onText: speak('text'), onThink: speak('think'),
             onReset: () => { if (live) { drop(c, live); live = null; } if (draft) { drop(c, draft); draft = null; } },
             onTool: (name, size) => { if (size < 400) return; if (!draft) draft = add(c, { type: 'draft', tool: name, size }); else if (size - draft.size > 250) change(c, draft, { size }); },
-            onWait: (s, net) => { const text = net > 1 ? 'Нет связи с интернетом. Пробую снова' : net ? 'Сервис не отвечает. Пробую снова' : `Бесплатные лимиты на паузе. Продолжу через ${s} с`; if (note?.text === text) return; if (note) change(c, note, { text }); else note = add(c, { type: 'note', text }); } });
+            onWait: (s, net) => { const text = net > 1 ? tr('Нет связи с интернетом. Пробую снова') : net ? tr('Сервис не отвечает. Пробую снова') : tr`Бесплатные лимиты на паузе. Продолжу через ${s} с`; if (note?.text === text) return; if (note) change(c, note, { text }); else note = add(c, { type: 'note', text }); } });
         } finally { if (draft) drop(c, draft); if (note) drop(c, note); if (live) { live.live = false; if (signal.aborted) change(c, live, {}); } }
         if (signal.aborted) throw stopped();
         const calls = r.message.tool_calls || [];
@@ -487,7 +488,7 @@ export function createChats({ dataDir, readJson, writeJson, think, images, makeS
             continue;
           }
         }
-        if (!calls.length) { if (c.inbox.length) continue; if (!r.message.content?.trim()) add(c, { type: 'error', text: 'Модель прислала пустой ответ. Попробуйте ещё раз.' }); break; }
+        if (!calls.length) { if (c.inbox.length) continue; if (!r.message.content?.trim()) add(c, { type: 'error', text: tr('Модель прислала пустой ответ. Попробуйте ещё раз.') }); break; }
         const all = calls.length > 1 && calls.every((x) => PARALLEL.has(x.function?.name)) ? await Promise.all(calls.map((x) => step(c, x, tools))) : [];
         let picture = null;
         for (const [k, x] of calls.entries()) {
@@ -499,7 +500,7 @@ export function createChats({ dataDir, readJson, writeJson, think, images, makeS
         save(c);
       }
     } catch (e) {
-      if (signal.aborted) add(c, { type: 'note', text: 'Остановлено' });
+      if (signal.aborted) add(c, { type: 'note', text: tr('Остановлено') });
       else add(c, { type: 'error', text: e.message, retry: true });
     } finally {
       repair(c);
@@ -526,13 +527,13 @@ export function createChats({ dataDir, readJson, writeJson, think, images, makeS
   // ---------- действия человека ----------
   function savePhoto(url) {
     const m = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$/.exec(url || '');
-    if (!m) throw fail('Не удалось прочитать фото');
+    if (!m) throw fail(tr('Не удалось прочитать фото'));
     const name = `${crypto.randomUUID()}.jpg`;
     fs.writeFileSync(path.join(PICTURES, name), Buffer.from(m[2], 'base64'));
     return name;
   }
   function create(b = {}) {
-    const c = wake({ id: crypto.randomUUID(), title: 'Новый чат', created: Date.now(), updated: Date.now(), pinned: false, project: projects.some((p) => p.id === b.project) ? b.project : '', model: 'auto', mode: 'ask', folder: '', log: [], messages: [], next: 0, undo: [], plan: [], use: { files: false, screen: false }, tokens: { in: 0, out: 0, n: 0 } });
+    const c = wake({ id: crypto.randomUUID(), title: tr('Новый чат'), created: Date.now(), updated: Date.now(), pinned: false, project: projects.some((p) => p.id === b.project) ? b.project : '', model: 'auto', mode: 'ask', folder: '', log: [], messages: [], next: 0, undo: [], plan: [], use: { files: false, screen: false }, tokens: { in: 0, out: 0, n: 0 } });
     if (projectOf(c)?.folder) c.use.files = true;
     chats.set(c.id, c);
     return c;
@@ -550,13 +551,13 @@ export function createChats({ dataDir, readJson, writeJson, think, images, makeS
   function send(b) {
     const text = String(b.text || '').trim();
     const files = (Array.isArray(b.files) ? b.files : []).slice(0, 8);
-    if (!text && !b.photo && !files.length) throw fail('Напишите сообщение');
+    if (!text && !b.photo && !files.length) throw fail(tr('Напишите сообщение'));
     const c = b.chat ? get(b.chat) : create(b);
     const fresh = !c.log.length;
     try { tune(c, b); } catch (e) { if (fresh) chats.delete(c.id); throw e; }
     if (busy(c)) {
       // Пишем вдогонку: модель увидит сообщение на следующем шаге
-      if (!text) throw fail('Дождитесь ответа, чтобы приложить файл', 409);
+      if (!text) throw fail(tr('Дождитесь ответа, чтобы приложить файл'), 409);
       add(c, { type: 'user', text });
       c.inbox.push(text);
       if (c.pending) { const p = c.pending; c.pending = null; p.ok({ decision: 'no', text }); }
@@ -564,13 +565,13 @@ export function createChats({ dataDir, readJson, writeJson, think, images, makeS
     }
     const photo = b.photo ? savePhoto(b.photo) : '';
     const attached = files.map((f) => ({ name: String(f.name).slice(0, 120), text: cut(String(f.text || ''), 60_000) }));
-    if (fresh) c.title = (text || attached[0]?.name || 'Фото').replace(/\s+/g, ' ').slice(0, 60);
+    if (fresh) c.title = (text || attached[0]?.name || tr('Фото')).replace(/\s+/g, ' ').slice(0, 60);
     add(c, { type: 'user', text, ...(photo && { photo }), ...(attached.length && { files: attached.map((f) => f.name) }), m: c.messages.length });
     const full = [text, ...attached.map((f) => `File "${f.name}":\n\`\`\`\n${f.text}\n\`\`\``)].filter(Boolean).join('\n\n');
-    c.messages.push({ role: 'user', content: photo ? [{ type: 'text', text: full || 'Что на фото?' }, { type: 'photo', file: photo }] : full });
+    c.messages.push({ role: 'user', content: photo ? [{ type: 'text', text: full || tr('Что на фото?') }, { type: 'photo', file: photo }] : full });
     if (WANTS_FILES.test(text)) c.use.files = true;
     c.use.browser = Boolean(browser()) && WANTS_WEB.test(text);
-    c.use.screen = !c.use.browser && WANTS_SCREEN.test(text) && !/страниц|сайт|игру/i.test(text);
+    c.use.screen = !c.use.browser && WANTS_SCREEN.test(text) && !/страниц|сайт|игру|\b(web ?)?(pages?|sites?)\b|\bgame\b/i.test(text);
     if (c.use.screen && /проводник|explorer/i.test(text)) c.use.files = false; // просят открыть окно, а не выполнить команду
     c.updated = Date.now();
     c.plan = c.plan.some((x) => !x.done) ? c.plan : [];
@@ -582,10 +583,10 @@ export function createChats({ dataDir, readJson, writeJson, think, images, makeS
     return c;
   }
   function rewind(c, n) {
-    if (busy(c)) throw fail('Сначала остановите ответ', 409);
+    if (busy(c)) throw fail(tr('Сначала остановите ответ'), 409);
     const at = n === undefined ? c.log.findLastIndex((i) => i.type === 'user' && i.m !== undefined) : c.log.findIndex((i) => i.n === n);
     const i = c.log[at];
-    if (!i || i.type !== 'user' || i.m === undefined) throw fail('Это сообщение нельзя повторить');
+    if (!i || i.type !== 'user' || i.m === undefined) throw fail(tr('Это сообщение нельзя повторить'));
     c.log = c.log.slice(0, at + 1);
     c.messages = c.messages.slice(0, i.m + 1);
     return i;
@@ -628,7 +629,7 @@ export function createChats({ dataDir, readJson, writeJson, think, images, makeS
       }
       if (pathname === '/api/projects' && method === 'POST') {
         const b = await readBody(req);
-        if (!String(b.name || '').trim()) throw fail('Назовите проект');
+        if (!String(b.name || '').trim()) throw fail(tr('Назовите проект'));
         const p = { id: crypto.randomUUID(), name: String(b.name).trim().slice(0, 60), folder: b.folder ? checkFolder(b.folder) : '', instructions: String(b.instructions || '').slice(0, 8000), pinned: false, created: Date.now() };
         projects = [p, ...projects];
         writeJson('projects.json', projects);
@@ -637,7 +638,7 @@ export function createChats({ dataDir, readJson, writeJson, think, images, makeS
       const pm = /^\/api\/projects\/([0-9a-f-]{36})$/.exec(pathname);
       if (pm) {
         const p = projects.find((x) => x.id === pm[1]);
-        if (!p) throw fail('Проект не найден', 404);
+        if (!p) throw fail(tr('Проект не найден'), 404);
         if (method === 'PATCH') {
           const b = await readBody(req);
           if (typeof b.name === 'string' && b.name.trim()) p.name = b.name.trim().slice(0, 60);
@@ -654,7 +655,7 @@ export function createChats({ dataDir, readJson, writeJson, think, images, makeS
       if (pathname === '/api/memory') {
         if (method === 'GET') return ok(memory.map((m) => ({ ...m, projectName: projects.find((p) => p.id === m.project)?.name || '' })));
         const b = await readBody(req);
-        if (method === 'POST') { if (!String(b.text || '').trim()) throw fail('Напишите, что запомнить'); memory = [{ id: crypto.randomUUID(), text: String(b.text).trim().slice(0, 300), project: '', at: Date.now() }, ...memory].slice(0, 100); } else if (method === 'DELETE') memory = memory.filter((m) => m.id !== b.id); else return false;
+        if (method === 'POST') { if (!String(b.text || '').trim()) throw fail(tr('Напишите, что запомнить')); memory = [{ id: crypto.randomUUID(), text: String(b.text).trim().slice(0, 300), project: '', at: Date.now() }, ...memory].slice(0, 100); } else if (method === 'DELETE') memory = memory.filter((m) => m.id !== b.id); else return false;
         writeJson('memory.json', memory);
         return ok();
       }
@@ -664,9 +665,9 @@ export function createChats({ dataDir, readJson, writeJson, think, images, makeS
         for (const o of (await readBody(req)).chats || []) {
           if (!uuid.test(o.id) || chats.has(o.id) || !Array.isArray(o.msgs)) continue;
           const c = create(); chats.delete(c.id);
-          Object.assign(c, { id: o.id, title: String(o.title || 'Чат').slice(0, 100), created: o.created || Date.now(), updated: o.created || Date.now() });
+          Object.assign(c, { id: o.id, title: String(o.title || tr('Чат')).slice(0, 100), created: o.created || Date.now(), updated: o.created || Date.now() });
           for (const m of o.msgs) {
-            if (m.role === 'user') { let photo = ''; try { if (m.photo) photo = savePhoto(m.photo); } catch { /* без фото */ } c.log.push({ n: c.next++, at: c.created, type: 'user', text: String(m.content || ''), ...(photo && { photo }), m: c.messages.length }); c.messages.push({ role: 'user', content: String(m.content || 'Фото') }); } else if (m.item) c.log.push({ n: c.next++, at: c.created, type: 'step', tool: 'draw_image', args: { prompt: m.item.prompt }, state: 'done', image: m.item });
+            if (m.role === 'user') { let photo = ''; try { if (m.photo) photo = savePhoto(m.photo); } catch { /* без фото */ } c.log.push({ n: c.next++, at: c.created, type: 'user', text: String(m.content || ''), ...(photo && { photo }), m: c.messages.length }); c.messages.push({ role: 'user', content: String(m.content || tr('Фото')) }); } else if (m.item) c.log.push({ n: c.next++, at: c.created, type: 'step', tool: 'draw_image', args: { prompt: m.item.prompt }, state: 'done', image: m.item });
             else if (m.content) { c.log.push({ n: c.next++, at: c.created, type: 'text', text: m.content, via: m.via, ms: m.ms }); c.messages.push({ role: 'assistant', content: m.content }); }
           }
           chats.set(c.id, c); save(c); n += 1;
@@ -686,7 +687,7 @@ export function createChats({ dataDir, readJson, writeJson, think, images, makeS
       const b = await readBody(req);
       if (action === 'stop') stop(id);
       else if (action === 'answer') {
-        if (!c.pending || c.pending.n !== b.n) throw fail('Этот вопрос уже закрыт', 409);
+        if (!c.pending || c.pending.n !== b.n) throw fail(tr('Этот вопрос уже закрыт'), 409);
         const { ok: done } = c.pending;
         c.pending = null;
         done({ decision: ['yes', 'all'].includes(b.decision) ? b.decision : 'no', text: String(b.text || '').slice(0, 4000) });
@@ -703,9 +704,9 @@ export function createChats({ dataDir, readJson, writeJson, think, images, makeS
         emit(c, { reload: true });
         run(c);
       } else if (action === 'undo') {
-        if (busy(c)) throw fail('Сначала остановите ответ', 409);
+        if (busy(c)) throw fail(tr('Сначала остановите ответ'), 409);
         undo(c);
-        add(c, { type: 'note', text: 'Изменения в файлах отменены' });
+        add(c, { type: 'note', text: tr('Изменения в файлах отменены') });
         c.messages.push({ role: 'user', content: '(I rolled back all your file changes.)' });
         save(c); touch(c);
       } else if (action === 'kill') c.jobs.get(String(b.job))?.kill('Stopped by the user');

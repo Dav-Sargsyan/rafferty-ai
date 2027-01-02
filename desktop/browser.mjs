@@ -21,7 +21,7 @@ const SCAN = `(() => {
 const WORLD = 917;
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export function createBrowser({ icon, onOpen = () => {} }) {
+export function createBrowser({ icon, tr = (s) => s, onOpen = () => {} }) {
   let win = null;
   let blocked = '';
   const local = (url) => { try { const u = new URL(url); if (!/^(https?|wss?):$/.test(u.protocol)) return !/^(data|blob|about):$/.test(u.protocol); const h = u.hostname.replace(/^\[|\]$/g, ''); return h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || (/^[\d.]+$|:/.test(h) && isPrivate(h)); } catch { return true; } };
@@ -33,7 +33,7 @@ export function createBrowser({ icon, onOpen = () => {} }) {
     s.webRequest.onBeforeRequest((d, done) => done({ cancel: local(d.url) }));
     s.removeAllListeners('will-download');
     s.on('will-download', (e, item) => { e.preventDefault(); blocked = `The site tried to download "${item.getFilename()}". Downloads are off, tell the user.`; });
-    win = new BrowserWindow({ width: 1180, height: 820, title: 'Браузер Rafferty', icon, show: false, autoHideMenuBar: true, webPreferences: { session: s, sandbox: true, contextIsolation: true, nodeIntegration: false } });
+    win = new BrowserWindow({ width: 1180, height: 820, title: tr('Браузер Rafferty'), icon, show: false, autoHideMenuBar: true, webPreferences: { session: s, sandbox: true, contextIsolation: true, nodeIntegration: false } });
     const wc = win.webContents;
     wc.setUserAgent(wc.getUserAgent().replace(/\s(rafferty-ai|Rafferty AI|Electron)\/\S+/gi, ''));
     wc.setWindowOpenHandler(({ url }) => { if (!local(url)) wc.loadURL(url).catch(() => {}); return { action: 'deny' }; });

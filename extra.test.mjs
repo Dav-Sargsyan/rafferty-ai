@@ -16,6 +16,7 @@ import { createVideos } from './video.mjs';
 import { sentences } from './public/voice.js';
 import { createDiscord, createStory } from './desktop/discord.mjs';
 
+process.env.RAFFERTY_LANG = 'ru';
 const dir = fs.realpathSync(fs.mkdtempSync(path.join(import.meta.dirname, '.test-')));
 test.after(() => fs.rmSync(dir, { recursive: true, force: true }));
 const call = (name, args) => ({ role: 'assistant', content: '', tool_calls: [{ id: crypto.randomUUID(), type: 'function', function: { name, arguments: JSON.stringify(args) } }] });

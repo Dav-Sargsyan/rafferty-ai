@@ -6,6 +6,7 @@ import path from 'node:path';
 import { spawn, spawnSync, execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createPacks } from './packs.mjs';
+import { tr } from './lang.mjs';
 
 const HOME = process.env.OFFLINE_DIR || path.join(path.dirname(fileURLToPath(import.meta.url)), 'offline');
 // Модели тяжёлые, поэтому папку для них можно выбрать, например на другом диске
@@ -17,12 +18,12 @@ export let packs = createPacks(DIR);
 export const closeOffline = () => { for (const name of [...children.keys()]) stop(name); };
 export async function moveOffline(dir) {
   const bad = (m) => { throw Object.assign(new Error(m), { http: 400 }); };
-  if (packs.active() || pulls.size) bad('Сначала дождитесь загрузки или поставьте её на паузу');
+  if (packs.active() || pulls.size) bad(tr('Сначала дождитесь загрузки или поставьте её на паузу'));
   let next = path.resolve(String(dir || ''));
-  if (!dir || !fs.existsSync(next)) bad('Выберите существующую папку');
+  if (!dir || !fs.existsSync(next)) bad(tr('Выберите существующую папку'));
   // Если это уже папка с моделями, берём её как есть, иначе заводим внутри отдельную
   if (!['ollama', 'sd', 'whisper', 'models'].some((x) => fs.existsSync(path.join(next, x)))) next = path.join(next, 'Rafferty AI models');
-  try { fs.mkdirSync(next, { recursive: true }); const probe = path.join(next, '.probe'); fs.writeFileSync(probe, ''); fs.rmSync(probe); } catch { bad('В эту папку нельзя записывать. Выберите другую'); }
+  try { fs.mkdirSync(next, { recursive: true }); const probe = path.join(next, '.probe'); fs.writeFileSync(probe, ''); fs.rmSync(probe); } catch { bad(tr('В эту папку нельзя записывать. Выберите другую')); }
   for (const name of [...children.keys()]) { const c = children.get(name); const gone = new Promise((ok) => c.once('exit', ok)); stop(name); await Promise.race([gone, sleep(4000)]); }
   DIR = next;
   packs = createPacks(DIR);
@@ -56,13 +57,13 @@ async function waitFor(name, url, seconds) {
     await sleep(500);
   }
   stop(name);
-  throw new Error(`Не удалось запустить ${name}. Подробности в файле offline/${name}.log`);
+  throw new Error(tr`Не удалось запустить ${name}. Подробности в файле offline/${name}.log`);
 }
 
 export const installed = () => ({ ollama: packs.ready('text'), images: packs.ready('images'), voice: packs.ready('voice') });
 function findExe(dir, name) {
   const hit = fs.readdirSync(at(dir), { recursive: true }).find((f) => path.basename(f) === name);
-  if (!hit) throw new Error(`Не найден ${name}. Удалите набор и скачайте заново`);
+  if (!hit) throw new Error(tr`Не найден ${name}. Удалите набор и скачайте заново`);
   return at(dir, hit);
 }
 
@@ -71,7 +72,7 @@ let ollamaStarting;
 export function ensureOllama() {
   return (ollamaStarting ??= (async () => {
     if (await alive(`${OLLAMA}/api/version`)) return;
-    if (!installed().ollama) throw new Error('Ollama не установлена');
+    if (!installed().ollama) throw new Error(tr('Ollama не установлена'));
     start('ollama', at('ollama', 'ollama.exe'), ['serve'], {
       OLLAMA_HOST: '127.0.0.1:11434', OLLAMA_MODELS: at('models', 'ollama'),
       OLLAMA_MAX_LOADED_MODELS: '1', OLLAMA_NUM_PARALLEL: '1', OLLAMA_CONTEXT_LENGTH: '8192', OLLAMA_KEEP_ALIVE: '30m',
@@ -125,7 +126,7 @@ export async function offlineState() {
   return {
     installed: installed(), packs: packs.state(), place: DIR, best, hardware: { gpu: name, vram, ram }, models,
     pulls: Object.fromEntries([...pulls].map(([k, v]) => [k, { percent: v.percent, error: v.error, stage: v.stage }])),
-    catalog: CATALOG.map(([id, title, gb, note]) => ({ id, title, gb, note, fit: fit(gb), has: models.some((m) => m.id === id) })),
+    catalog: CATALOG.map(([id, title, gb, note]) => ({ id, title, gb, note: tr(note), fit: fit(gb), has: models.some((m) => m.id === id) })),
   };
 }
 export async function changePack(id, action) {
@@ -142,9 +143,9 @@ export async function changePack(id, action) {
   }
 }
 export async function pullModel(model) {
-  if (!/^[\w.-]+(\/[\w.-]+){0,3}(:[\w.-]+)?$/.test(model)) throw Object.assign(new Error('Такого имени модели не бывает. Пример: qwen3.5:9b'), { http: 400 });
+  if (!/^[\w.-]+(\/[\w.-]+){0,3}(:[\w.-]+)?$/.test(model)) throw Object.assign(new Error(tr('Такого имени модели не бывает. Пример: qwen3.5:9b')), { http: 400 });
   if (pulls.has(model) && !pulls.get(model).error) return;
-  const job = { percent: 0, error: '', stage: 'Готовим', ctrl: new AbortController() };
+  const job = { percent: 0, error: '', stage: tr('Готовим'), ctrl: new AbortController() };
   pulls.set(model, job);
   (async () => {
     try {
@@ -154,16 +155,16 @@ export async function pullModel(model) {
         for (;;) {
           const p = packs.state().find((x) => x.id === 'text');
           if (p.ready) break;
-          if (job.ctrl.signal.aborted) { packs.pause('text'); throw new Error('Остановлено'); }
+          if (job.ctrl.signal.aborted) { packs.pause('text'); throw new Error(tr('Остановлено')); }
           if (p.error) throw new Error(p.error);
-          if (!p.working) throw new Error('загрузка движка остановлена');
-          job.stage = 'Ставим движок'; job.percent = p.percent;
+          if (!p.working) throw new Error(tr('загрузка движка остановлена'));
+          job.stage = tr('Ставим движок'); job.percent = p.percent;
           await sleep(400);
         }
         job.percent = 0;
       }
       await ensureOllama();
-      job.stage = 'Скачиваем';
+      job.stage = tr('Скачиваем');
       const res = await fetch(`${OLLAMA}/api/pull`, { method: 'POST', body: JSON.stringify({ model }), signal: job.ctrl.signal });
       const dec = new TextDecoder();
       let buf = '';
@@ -177,18 +178,18 @@ export async function pullModel(model) {
           if (j.total) job.percent = Math.max(job.percent, Math.floor(((j.completed || 0) / j.total) * 100));
         }
       }
-      if (!res.ok) throw new Error(`Ошибка ${res.status}`);
+      if (!res.ok) throw new Error(tr`Ошибка ${res.status}`);
       pulls.delete(model);
     } catch (e) {
       if (job.ctrl.signal.aborted) pulls.delete(model);
-      else job.error = `Не скачалась: ${e.message}`;
+      else job.error = tr`Не скачалась: ${e.message}`;
     }
   })();
 }
 export async function removeModel(model) {
   if (pulls.has(model)) { pulls.get(model).ctrl.abort(); pulls.delete(model); return; }
   const r = await fetch(`${OLLAMA}/api/delete`, { method: 'DELETE', body: JSON.stringify({ model }) });
-  if (!r.ok) throw Object.assign(new Error('Не удалось удалить модель'), { http: 400 });
+  if (!r.ok) throw Object.assign(new Error(tr('Не удалось удалить модель')), { http: 400 });
 }
 
 // ---------- картинки ----------
@@ -205,7 +206,7 @@ const ensureSd = () => (sdStarting ??= (async () => {
 
 const STAGES = { queued: 'В очереди', waiting: 'В очереди', preparing: 'Загружаем модель', conditioning: 'Читаем описание', sampling: 'Рисуем', vae_encode: 'Смотрим на образец', vae_decode: 'Проявляем', encoding: 'Сохраняем' };
 export async function drawLocal({ prompt, width, height, reference }, report, signal) {
-  report('Запускаем', null);
+  report(tr('Запускаем'), null);
   await freeMemory();
   await ensureSd();
   const res = await fetch(`${SD}/sdcpp/v1/img_gen`, {
@@ -216,17 +217,17 @@ export async function drawLocal({ prompt, width, height, reference }, report, si
     }),
   });
   const job = await res.json();
-  if (!res.ok) throw new Error(job.error?.message || job.error || `Ошибка ${res.status}`);
+  if (!res.ok) throw new Error(job.error?.message || job.error || tr`Ошибка ${res.status}`);
   for (;;) {
     if (signal.aborted) {
       await fetch(`${SD}/sdcpp/v1/jobs/${job.id}/cancel`, { method: 'POST' }).catch(() => {});
-      throw new Error('Отменено');
+      throw new Error(tr('Отменено'));
     }
     const j = await (await fetch(`${SD}/sdcpp/v1/jobs/${job.id}`)).json();
     if (j.status === 'completed') return Buffer.from(j.result.images[0].b64_json, 'base64');
-    if (j.status === 'failed' || j.status === 'cancelled') throw new Error(j.error?.message || 'Не получилось нарисовать');
+    if (j.status === 'failed' || j.status === 'cancelled') throw new Error(j.error?.message || tr('Не получилось нарисовать'));
     const p = j.progress || {};
-    report(STAGES[p.stage] || 'Работаем', p.stage === 'sampling' && p.total ? p.completed / p.total : null);
+    report(tr(STAGES[p.stage] || 'Работаем'), p.stage === 'sampling' && p.total ? p.completed / p.total : null);
     await sleep(700);
   }
 }
@@ -235,7 +236,7 @@ export async function drawLocal({ prompt, width, height, reference }, report, si
 let voiceStarting;
 let voiceIdle;
 export async function transcribe(wav) {
-  if (!installed().voice) throw Object.assign(new Error('Диктовка без интернета не скачана. Её можно поставить в разделе «Модели»'), { http: 400 });
+  if (!installed().voice) throw Object.assign(new Error(tr('Диктовка без интернета не скачана. Её можно поставить в разделе «Модели»')), { http: 400 });
   clearTimeout(voiceIdle);
   await (voiceStarting ??= (async () => {
     if (await alive(VOICE)) return;
@@ -248,7 +249,7 @@ export async function transcribe(wav) {
   try {
     const r = await fetch(`${VOICE}/inference`, { method: 'POST', body: form });
     const j = await r.json();
-    if (!r.ok || j.error) throw new Error(j.error || `Ошибка ${r.status}`);
+    if (!r.ok || j.error) throw new Error(j.error || tr`Ошибка ${r.status}`);
     return j.text.replace(/\s+/g, ' ').trim();
   } finally {
     voiceIdle = setTimeout(() => stop('whisper'), 180_000);

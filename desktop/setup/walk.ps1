@@ -1,5 +1,5 @@
 ﻿# Walks through the installer window with UI Automation (no mouse) and captures only that window.
-param([string]$Exe, [string]$Arguments = '', [string]$Out, [string[]]$Steps)
+param([string]$Exe, [string]$Arguments = '', [switch]$Real, [string]$Out, [string[]]$Steps)
 Add-Type -AssemblyName System.Drawing, UIAutomationClient, UIAutomationTypes
 Add-Type @'
 using System; using System.Runtime.InteropServices;
@@ -12,6 +12,8 @@ public static class Snap {
 '@
 [void][Snap]::SetProcessDpiAwarenessContext([IntPtr](-4))
 $AE = [Windows.Automation.AutomationElement]
+# Without -Real the window only pretends: nothing is installed or removed
+$Arguments = "$Arguments $(if (-not $Real) { '/PREVIEW' })".Trim()
 $since = Get-Date
 if ($Arguments) { $p = Start-Process $Exe -ArgumentList $Arguments -PassThru } else { $p = Start-Process $Exe -PassThru }
 $win = $null

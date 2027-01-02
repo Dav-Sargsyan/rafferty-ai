@@ -11,9 +11,8 @@ export function sentences(text, done) {
   if (done && at < text.length) { const s = clean(text.slice(at)); if (s) out.push(s); at = text.length; }
   return { out, at };
 }
-const STATE = { open: 'Включаем микрофон', listen: 'Говорите', hear: 'Слушаю', read: 'Разбираю слова', think: 'Думаю', talk: 'Отвечаю', ask: 'Нужен ваш ответ', mute: 'Микрофон выключен' };
-
 export function createVoice({ el, icon, iconBtn, btn, toast, toWav, chat }) {
+  const STATE = { open: tr('Включаем микрофон'), listen: tr('Говорите'), hear: tr('Слушаю'), read: tr('Разбираю слова'), think: tr('Думаю'), talk: tr('Отвечаю'), ask: tr('Нужен ваш ответ'), mute: tr('Микрофон выключен') };
   let box = null; let ctx; let stream; let node; let state = 'open'; let level = 0; let shown = 0;
   let muted = false; let voices = [];
   const spoken = new Map(); const alive = new Set(); let queue = 0; let turn = 0; let raf; let label; let line; let slot; let muteBtn; let asked = 0;
@@ -51,13 +50,13 @@ export function createVoice({ el, icon, iconBtn, btn, toast, toWav, chat }) {
     const from = log.findLastIndex((i) => i.type === 'user');
     const ask = log.findLast((i) => i.state === 'ask');
     slot.hidden = !ask;
-    if (ask && asked !== ask.n) { asked = ask.n; slot.replaceChildren(askNode(ask)); hush(); set('ask'); talk(ask.tool === 'ask_user' ? ask.args.question : 'Нужно ваше разрешение'); }
+    if (ask && asked !== ask.n) { asked = ask.n; slot.replaceChildren(askNode(ask)); hush(); set('ask'); talk(ask.tool === 'ask_user' ? ask.args.question : tr('Нужно ваше разрешение')); }
     if (!ask && asked) { asked = 0; slot.replaceChildren(); set('think'); }
     if (from < 0 || log[from].n <= skip) return;
     for (const i of log.slice(from + 1)) {
-      if (i.type === 'error' && !spoken.has(i.n)) { spoken.set(i.n, 1); talk('Не получилось ответить. Попробуйте ещё раз.'); }
+      if (i.type === 'error' && !spoken.has(i.n)) { spoken.set(i.n, 1); talk(tr('Не получилось ответить. Попробуйте ещё раз.')); }
       // Заминку не прячем за словом «Думаю»: пишем и один раз говорим, чего ждём
-      if (i.type === 'note' && i.text !== 'Остановлено') { if (state === 'think') line.textContent = i.text; if (!spoken.has(i.n)) { spoken.set(i.n, 1); talk(/интернет/.test(i.text) ? 'Нет связи с интернетом, пробую снова' : /лимит/.test(i.text) ? 'Лимиты на паузе, подождите немного' : i.text); } }
+      if (i.type === 'note' && i.text !== tr('Остановлено')) { if (state === 'think') line.textContent = i.text; if (!spoken.has(i.n)) { spoken.set(i.n, 1); talk(/интернет|internet/.test(i.text) ? tr('Нет связи с интернетом, пробую снова') : /лимит|limit/.test(i.text) ? tr('Лимиты на паузе, подождите немного') : i.text); } }
       if (i.type !== 'text' || !i.text) continue;
       const at = spoken.get(i.n) || 0;
       const s = sentences(i.text.slice(at), !i.live);
@@ -150,15 +149,15 @@ export function createVoice({ el, icon, iconBtn, btn, toast, toWav, chat }) {
     if (box) return;
     const canvas = el('canvas', { width: 640, height: 640, className: 'orb', ariaHidden: 'true' });
     label = el('b', { role: 'status' }); line = el('p', {}); slot = el('div', { className: 'voice-ask', hidden: true });
-    muteBtn = iconBtn('mic', 'Выключить микрофон', () => { muted = !muted; muteBtn.classList.toggle('off', muted); muteBtn.title = muteBtn.ariaLabel = muted ? 'Включить микрофон' : 'Выключить микрофон'; take = []; if (muted) { if (['listen', 'hear'].includes(state)) set('mute'); } else if (state === 'mute') set('listen'); });
-    box = el('div', { className: 'voice', role: 'dialog', ariaLabel: 'Разговор голосом' }, el('button', { type: 'button', className: 'orb-hit', ariaLabel: 'Перебить', title: 'Нажмите, чтобы перебить', onclick: () => { if (['talk', 'think'].includes(state)) { hush(); chat.stop(); set(muted ? 'mute' : 'listen'); } } }, canvas), label, line, slot, el('div', { className: 'voice-end' }, muteBtn, iconBtn('x', 'Закончить разговор', close)));
+    muteBtn = iconBtn('mic', tr('Выключить микрофон'), () => { muted = !muted; muteBtn.classList.toggle('off', muted); muteBtn.title = muteBtn.ariaLabel = muted ? tr('Включить микрофон') : tr('Выключить микрофон'); take = []; if (muted) { if (['listen', 'hear'].includes(state)) set('mute'); } else if (state === 'mute') set('listen'); });
+    box = el('div', { className: 'voice', role: 'dialog', ariaLabel: tr('Разговор голосом') }, el('button', { type: 'button', className: 'orb-hit', ariaLabel: tr('Перебить'), title: tr('Нажмите, чтобы перебить'), onclick: () => { if (['talk', 'think'].includes(state)) { hush(); chat.stop(); set(muted ? 'mute' : 'listen'); } } }, canvas), label, line, slot, el('div', { className: 'voice-end' }, muteBtn, iconBtn('x', tr('Закончить разговор'), close)));
     document.body.append(box);
     muted = false; asked = 0; last = null; spoken.clear(); skip = chat.lastN(); set('open');
     paint(canvas);
     loadVoices(); speechSynthesis.onvoiceschanged = loadVoices;
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
-    } catch { close(); return toast('Разрешите доступ к микрофону'); }
+    } catch { close(); return toast(tr('Разрешите доступ к микрофону')); }
     if (!box) return stream.getTracks().forEach((t) => t.stop());
     ctx = new AudioContext({ sampleRate: RATE });
     node = ctx.createScriptProcessor(FRAME, 1, 1);
@@ -166,7 +165,7 @@ export function createVoice({ el, icon, iconBtn, btn, toast, toWav, chat }) {
     ctx.createMediaStreamSource(stream).connect(node); node.connect(ctx.destination);
     set('listen');
     chat.watch(onChat);
-    if (voices.length && !voiceFor('привет')) toast('В Windows нет русского голоса. Добавьте его: Параметры, Время и язык, Речь');
+    if (voices.length && !voiceFor(tr('привет'))) toast(tr('В Windows нет русского голоса. Добавьте его: Параметры, Время и язык, Речь'));
   }
   function close() {
     if (!box) return;

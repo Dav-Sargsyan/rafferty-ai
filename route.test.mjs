@@ -8,7 +8,7 @@ import http from 'node:http';
 import net from 'node:net';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-route-'));
-process.env.DATA_DIR = dir; process.env.OFFLINE_DIR = path.join(dir, 'offline'); process.env.AUTO_WAIT_MS = '100';
+process.env.RAFFERTY_LANG = 'ru'; process.env.DATA_DIR = dir; process.env.OFFLINE_DIR = path.join(dir, 'offline'); process.env.AUTO_WAIT_MS = '100';
 const row = (mind, code) => ({ name: '', mind, code, sees: false, tools: true, exact: true });
 fs.writeFileSync(path.join(dir, 'scores.json'), JSON.stringify([['big-a', row(40, 1350)], ['big-b', row(36, 1320)], ['mid', row(26, 1250)], ['tiny', row(5, 1010)]]));
 fs.writeFileSync(path.join(dir, 'net.json'), JSON.stringify({ mode: 'off' }));

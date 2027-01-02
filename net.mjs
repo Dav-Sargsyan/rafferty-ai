@@ -7,6 +7,7 @@ import tls from 'node:tls';
 import zlib from 'node:zlib';
 import { Readable } from 'node:stream';
 import { execFile } from 'node:child_process';
+import { tr } from './lang.mjs';
 
 const LOCAL = /^(localhost|127\.|\[?::1\]?$|0\.0\.0\.0$)/i;
 
@@ -50,39 +51,39 @@ export function openTunnel(px, host, port, ms = 10_000) {
   return new Promise((resolve, reject) => {
     const s = px.kind === 'https' ? tls.connect({ host: px.host, port: px.port, servername: netCore.isIP(px.host) ? undefined : px.host }) : netCore.connect({ host: px.host, port: px.port });
     let step = 0; let buf = Buffer.alloc(0); let done = false;
-    const end = (e) => { if (done) return; done = true; clearTimeout(timer); s.removeListener('data', take); if (e) { s.destroy(); reject(e.proxy ? e : fail({ ECONNREFUSED: 'По этому адресу ничего не отвечает. Проверьте, что прокси запущен и порт верный', ENOTFOUND: 'Такого адреса нет. Проверьте, нет ли опечатки', ETIMEDOUT: 'Прокси не ответил вовремя' }[e.code] || `Прокси не отвечает: ${e.code || e.message}`)); } else { if (buf.length) { s.pause(); s.unshift(buf); setImmediate(() => s.resume()); } resolve(s); } };
-    const timer = setTimeout(() => end(fail('Прокси не ответил вовремя')), ms);
+    const end = (e) => { if (done) return; done = true; clearTimeout(timer); s.removeListener('data', take); if (e) { s.destroy(); reject(e.proxy ? e : fail({ ECONNREFUSED: tr('По этому адресу ничего не отвечает. Проверьте, что прокси запущен и порт верный'), ENOTFOUND: tr('Такого адреса нет. Проверьте, нет ли опечатки'), ETIMEDOUT: tr('Прокси не ответил вовремя') }[e.code] || tr`Прокси не отвечает: ${e.code || e.message}`)); } else { if (buf.length) { s.pause(); s.unshift(buf); setImmediate(() => s.resume()); } resolve(s); } };
+    const timer = setTimeout(() => end(fail(tr('Прокси не ответил вовремя'))), ms);
     const ask = () => { const h = Buffer.from(host); s.write(Buffer.concat([Buffer.from([5, 1, 0, 3, h.length]), h, Buffer.from([port >> 8, port & 255])])); step = 2; };
     const take = (d) => {
       buf = Buffer.concat([buf, d]);
       if (px.kind !== 'socks') {
         const at = buf.indexOf('\r\n\r\n');
-        if (at < 0) { if (buf.length > 32_000) end(fail('Прокси ответил непонятно')); return; }
+        if (at < 0) { if (buf.length > 32_000) end(fail(tr('Прокси ответил непонятно'))); return; }
         const code = Number(/^HTTP\/1\.\d (\d{3})/.exec(buf.toString('latin1', 0, at))?.[1]);
         buf = buf.subarray(at + 4);
-        return end(code === 200 ? null : fail(code === 407 ? 'Прокси просит логин и пароль' : code ? `Прокси отказал: ${code}` : 'По этому адресу не прокси'));
+        return end(code === 200 ? null : fail(code === 407 ? tr('Прокси просит логин и пароль') : code ? tr`Прокси отказал: ${code}` : tr('По этому адресу не прокси')));
       }
       if (step === 0) {
         if (buf.length < 2) return;
-        const how = buf[1]; if (buf[0] !== 5) return end(fail('По этому адресу не SOCKS5'));
+        const how = buf[1]; if (buf[0] !== 5) return end(fail(tr('По этому адресу не SOCKS5')));
         buf = buf.subarray(2);
         if (how === 0) return ask();
-        if (how !== 2) return end(fail('Прокси просит логин и пароль'));
+        if (how !== 2) return end(fail(tr('Прокси просит логин и пароль')));
         const u = Buffer.from(px.user); const p = Buffer.from(px.pass);
         s.write(Buffer.concat([Buffer.from([1, u.length]), u, Buffer.from([p.length]), p])); step = 1;
       } else if (step === 1) {
         if (buf.length < 2) return;
-        if (buf[1] !== 0) return end(fail('Логин или пароль прокси не подошли'));
+        if (buf[1] !== 0) return end(fail(tr('Логин или пароль прокси не подошли')));
         buf = buf.subarray(2); ask();
       } else {
         if (buf.length < 5) return;
-        if (buf[1] !== 0) return end(fail('Прокси не смог открыть сайт'));
+        if (buf[1] !== 0) return end(fail(tr('Прокси не смог открыть сайт')));
         const size = 6 + (buf[3] === 1 ? 4 : buf[3] === 4 ? 16 : 1 + buf[4]);
         if (buf.length < size) return;
         buf = buf.subarray(size); end();
       }
     };
-    s.on('error', end); s.on('close', () => end(fail('Прокси закрыл соединение'))); s.on('data', take);
+    s.on('error', end); s.on('close', () => end(fail(tr('Прокси закрыл соединение')))); s.on('data', take);
     s.once(px.kind === 'https' ? 'secureConnect' : 'connect', () => {
       if (px.kind === 'socks') return s.write(px.user ? Buffer.from([5, 2, 0, 2]) : Buffer.from([5, 1, 0]));
       const at = `${host}:${port}`;
@@ -136,7 +137,7 @@ export async function fetchVia(px, url, opt = {}, hop = 0) {
   const to = [301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location;
   if (to && opt.redirect !== 'manual') {
     res.resume();
-    if (hop > 9) throw new Error('Слишком много переадресаций');
+    if (hop > 9) throw new Error(tr('Слишком много переадресаций'));
     const next = new URL(to, u); const same = [307, 308].includes(res.statusCode);
     if (next.origin !== u.origin) { delete headers.authorization; delete headers['x-api-key']; }
     if (!same) { delete headers['content-type']; delete headers['content-length']; }

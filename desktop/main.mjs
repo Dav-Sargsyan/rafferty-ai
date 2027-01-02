@@ -6,6 +6,7 @@ import { spawn } from 'node:child_process';
 import { createUpdater } from './updater.mjs';
 import { createBrowser } from './browser.mjs';
 import { createDiscord, createStory } from './discord.mjs';
+import { tr, lang, locale } from './lang.mjs';
 
 const HERE = import.meta.dirname;
 app.setName('Rafferty AI');
@@ -24,8 +25,8 @@ let surf;
 let quitting = false; // закрытие окна прячет программу к часам, а это настоящий выход
 const HOTKEY = 'Control+Shift+Space';
 const prefs = { tray: true, hotkey: true, autostart: false, discord: false, told: false };
-const discord = createDiscord();
-const story = createStory();
+const discord = createDiscord({ tr });
+const story = createStory(undefined, tr);
 // Окно спрятано и дел нет: в профиле не висим
 const tell = () => { const a = story.activity(); discord.set(win && !win.isDestroyed() && !win.isVisible() && a.idle ? null : a.show); };
 const prefsFile = () => path.join(app.getPath('userData'), 'desktop.json');
@@ -34,7 +35,7 @@ let leaving = false; // Windows выключается: установку не 
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', () => { front(); });
-  app.whenReady().then(start).catch((e) => { dialog.showErrorBox('Rafferty AI не запустилась', e.stack || String(e)); app.exit(1); });
+  app.whenReady().then(start).catch((e) => { dialog.showErrorBox(tr('Rafferty AI не запустилась'), e.stack || String(e)); app.exit(1); });
 }
 
 async function start() {
@@ -44,7 +45,7 @@ async function start() {
   process.env.OFFLINE_DIR = path.join(home, 'offline');
   if (safeStorage.isEncryptionAvailable()) globalThis.raffertySecrets = { on: (s) => safeStorage.encryptString(s).toString('base64'), off: (s) => safeStorage.decryptString(Buffer.from(s, 'base64')) };
   try { Object.assign(prefs, JSON.parse(fs.readFileSync(prefsFile(), 'utf8'))); } catch { /* первый запуск */ }
-  surf = createBrowser({ icon: path.join(HERE, 'icon.ico') });
+  surf = createBrowser({ tr, icon: path.join(HERE, 'icon.ico') });
   globalThis.raffertyBrowser = surf;
   globalThis.raffertyPrint = print;
   globalThis.raffertyProxy = (url) => session.defaultSession.resolveProxy(url); // VPN-программы прописывают прокси в Windows
@@ -72,16 +73,16 @@ async function start() {
     if (quitting || !prefs.tray || !tray) return;
     e.preventDefault();
     win.hide();
-    if (!prefs.told && Notification.isSupported()) { prefs.told = true; keep(); new Notification({ title: 'Rafferty AI осталась у часов', body: 'Дела по расписанию и быстрое окно продолжают работать. Полностью закрыть можно правой кнопкой по значку.' }).show(); }
+    if (!prefs.told && Notification.isSupported()) { prefs.told = true; keep(); new Notification({ title: tr('Rafferty AI осталась у часов'), body: tr('Дела по расписанию и быстрое окно продолжают работать. Полностью закрыть можно правой кнопкой по значку.') }).show(); }
   });
   win.on('closed', () => { quick?.destroy(); surf.close(); if (overlay && !overlay.isDestroyed()) overlay.destroy(); app.quit(); });
   nativeTheme.on('updated', () => { if (!win.isDestroyed()) win.setTitleBarOverlay(bar()); });
 
   const own = (e) => ours(e.senderFrame?.url || '');
-  ipcMain.handle('pick-folder', async (e) => (own(e) ? (await dialog.showOpenDialog(win, { title: 'Папка проекта', properties: ['openDirectory', 'createDirectory'] })).filePaths[0] : undefined));
+  ipcMain.handle('pick-folder', async (e) => (own(e) ? (await dialog.showOpenDialog(win, { title: tr('Папка проекта'), properties: ['openDirectory', 'createDirectory'] })).filePaths[0] : undefined));
   ipcMain.handle('save-pdf', async (e, id, title) => {
     if (!own(e) || !/^[0-9a-f-]{36}$/.test(id)) return false;
-    const { filePath } = await dialog.showSaveDialog(win, { defaultPath: `${String(title || 'Страница').replace(/[\\/:*?"<>|]/g, '')}.pdf`, filters: [{ name: 'PDF', extensions: ['pdf'] }] });
+    const { filePath } = await dialog.showSaveDialog(win, { defaultPath: `${String(title || tr('Страница')).replace(/[\\/:*?"<>|]/g, '')}.pdf`, filters: [{ name: 'PDF', extensions: ['pdf'] }] });
     if (!filePath) return false;
     const page = new BrowserWindow({ show: false, width: 1000, height: 1400, webPreferences: { sandbox: true, contextIsolation: true } });
     try { await page.loadURL(`${origin}/preview/${id}`); await new Promise((ok) => setTimeout(ok, 700)); fs.writeFileSync(filePath, await page.webContents.printToPDF({ printBackground: true, pageSize: 'A4' })); } finally { page.destroy(); }
@@ -91,7 +92,7 @@ async function start() {
   ipcMain.on('stop', (e) => { if (e.sender === overlay?.webContents) chats.stopWork(); });
   ipcMain.handle('open-file', async (e, id, n, folder) => {
     const f = own(e) && chats.madeFile(String(id), n);
-    if (!f || !/\.(docx|xlsx|pptx|pdf)$/i.test(f.path) || !fs.existsSync(f.path)) return 'Файл перенесён или удалён';
+    if (!f || !/\.(docx|xlsx|pptx|pdf)$/i.test(f.path) || !fs.existsSync(f.path)) return tr('Файл перенесён или удалён');
     if (folder) { shell.showItemInFolder(f.path); return ''; }
     return shell.openPath(f.path);
   });
@@ -111,6 +112,8 @@ async function start() {
   globalShortcut.register('Control+Alt+Q', () => chats.stopWork());
   chats.events.on('screen', (on) => { holding = on; watch(on); });
   chats.events.on('event', (e) => { story.take(e); tell(); });
+  // Язык сменили в настройках: своё окно страница обновит сама, остальное обновляем мы
+  chats.events.on('lang', () => { tell(); quick?.webContents.reload(); if (!holding && overlay && !overlay.isDestroyed()) overlay.destroy(); });
   win.on('show', tell); win.on('hide', tell); tell();
   // Долгое дело закончилось, а окно свёрнуто или закрыто другим: сообщаем
   const states = new Map();
@@ -120,14 +123,14 @@ async function start() {
     states.set(e.chat, e.meta.status);
     if (win.isDestroyed() || win.isFocused() || holding || was === e.meta.status || !was || !Notification.isSupported()) return;
     if (e.meta.status !== 'waiting' && !(e.meta.status === 'idle' && was === 'working')) return;
-    const n = new Notification({ title: e.meta.title, body: e.meta.status === 'waiting' ? 'Нужен ваш ответ' : 'Готово', silent: false });
+    const n = new Notification({ title: e.meta.title, body: e.meta.status === 'waiting' ? tr('Нужен ваш ответ') : tr('Готово'), silent: false });
     n.on('click', () => { if (win.isMinimized()) win.restore(); win.show(); win.focus(); });
     n.show();
   });
   // Модель ждёт ответа: показываем окно, после ответа снова убираем
   chats.events.on('event', (e) => { if (holding && e.meta && (e.meta.status === 'waiting') !== asking) { asking = e.meta.status === 'waiting'; watch(!asking); } });
 
-  updater = createUpdater({ version: app.getVersion(), dir: path.join(home, 'updates'), get: (url, o) => net.fetch(url, o), onChange: (s) => { if (!win.isDestroyed()) win.webContents.send('update', s); } });
+  updater = createUpdater({ version: app.getVersion(), dir: path.join(home, 'updates'), get: (url, o) => net.fetch(url, o), tr, onChange: (s) => { if (!win.isDestroyed()) win.webContents.send('update', s); } });
   ipcMain.handle('update-state', (e) => (own(e) ? updater.state() : null));
   ipcMain.handle('update-check', (e) => (own(e) ? updater.check() : null));
   ipcMain.handle('update-install', (e) => { if (own(e) && updater.file()) install(true); });
@@ -148,7 +151,7 @@ async function listen(server) {
     if (ok === true) return port;
     if (ok) throw ok;
   }
-  throw new Error('Не нашлось свободного порта');
+  throw new Error(tr('Не нашлось свободного порта'));
 }
 
 // Пока агент управляет компьютером, наше окно свёрнуто, а сверху видна плашка со «Стоп»
@@ -172,7 +175,7 @@ function showOverlay() {
     });
     overlay.setAlwaysOnTop(true, 'screen-saver');
     overlay.setContentProtection(true); // агент эту плашку на снимках не видит и сам её не нажмёт
-    overlay.loadFile(path.join(HERE, 'overlay.html'));
+    overlay.loadFile(path.join(HERE, 'overlay.html'), { query: { lang: lang(), text: tr('Rafferty управляет мышью'), stop: tr('Стоп') } });
   }
   overlay.showInactive();
 }
@@ -205,16 +208,16 @@ function makeTray() {
   tray.on('click', front);
   const menu = () => {
     const next = chats.schedule.list().filter((t) => t.on && t.next).sort((a, b) => a.next - b.next)[0];
-    const when = next && new Date(next.next).toLocaleString('ru', { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+    const when = next && new Date(next.next).toLocaleString(locale(), { weekday: 'short', hour: '2-digit', minute: '2-digit' });
     tray.popUpContextMenu(Menu.buildFromTemplate([
-      { label: 'Открыть Rafferty AI', click: front },
-      { label: 'Быстрый вопрос', accelerator: prefs.hotkey ? HOTKEY : undefined, click: toggleQuick },
+      { label: tr('Открыть Rafferty AI'), click: front },
+      { label: tr('Быстрый вопрос'), accelerator: prefs.hotkey ? HOTKEY : undefined, click: toggleQuick },
       { type: 'separator' },
-      { label: next ? `Дальше: ${next.title.slice(0, 40)}, ${when}` : 'Дел по расписанию нет', enabled: Boolean(next), click: () => { front(); win.webContents.send('open-chat', 'plans'); } },
-      { label: 'Остановить всю работу', click: () => chats.stopWork() },
-      ...(updater?.file() ? [{ label: `Обновить до ${updater.state().next}`, click: () => install(true) }] : []),
+      { label: next ? tr`Дальше: ${next.title.slice(0, 40)}, ${when}` : tr('Дел по расписанию нет'), enabled: Boolean(next), click: () => { front(); win.webContents.send('open-chat', 'plans'); } },
+      { label: tr('Остановить всю работу'), click: () => chats.stopWork() },
+      ...(updater?.file() ? [{ label: tr`Обновить до ${updater.state().next}`, click: () => install(true) }] : []),
       { type: 'separator' },
-      { label: 'Выйти', click: () => { quitting = true; app.quit(); } },
+      { label: tr('Выйти'), click: () => { quitting = true; app.quit(); } },
     ]));
   };
   tray.on('right-click', menu);

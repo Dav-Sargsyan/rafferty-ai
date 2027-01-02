@@ -142,7 +142,7 @@
             <StackPanel>
               <Grid x:Name="FolderRow" Margin="0,0,0,14">
                 <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                <StackPanel VerticalAlignment="Center"><TextBlock Text="Папка" FontSize="15"/><TextBlock x:Name="Folder" FontSize="13" Foreground="#A9A9B2" TextTrimming="CharacterEllipsis" Margin="0,1,12,0"/></StackPanel>
+                <StackPanel VerticalAlignment="Center"><TextBlock x:Name="FolderLabel" Text="Папка" FontSize="15"/><TextBlock x:Name="Folder" FontSize="13" Foreground="#A9A9B2" TextTrimming="CharacterEllipsis" Margin="0,1,12,0"/></StackPanel>
                 <Button x:Name="Pick" Grid.Column="1" Style="{StaticResource Quiet}" Content="Изменить"/>
               </Grid>
               <CheckBox x:Name="Opt" Style="{StaticResource Switch}" Content="Значок на рабочем столе" IsChecked="True"/>

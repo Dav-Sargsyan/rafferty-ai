@@ -5,6 +5,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { get } from './net.mjs';
 import { execFile } from 'node:child_process';
+import { tr } from './lang.mjs';
 
 const HF = 'https://huggingface.co';
 const GH = 'https://github.com';
@@ -42,11 +43,11 @@ export function createPacks(DIR, packs = PACKS, unzip = unzipWithWindows) {
     fs.mkdirSync(path.dirname(part), { recursive: true });
     for (let attempt = 1; ; attempt++) {
       try {
-        job.stage = 'Скачиваем';
+        job.stage = tr('Скачиваем');
         const have = sizeOf(part);
         const res = await get(f.url, { headers: have ? { range: `bytes=${have}-` } : {}, signal: job.ctrl.signal });
         if (res.status !== 416) {
-          if (!res.ok) throw new Error(`сайт ответил ошибкой ${res.status}`);
+          if (!res.ok) throw new Error(tr`сайт ответил ошибкой ${res.status}`);
           const out = fs.createWriteStream(part, { flags: res.status === 206 ? 'a' : 'w' });
           let failed;
           out.on('error', (e) => { failed = e; });
@@ -58,18 +59,18 @@ export function createPacks(DIR, packs = PACKS, unzip = unzipWithWindows) {
           } finally { await new Promise((r) => { out.once('close', r); out.end(); if (failed) r(); }); }
           if (failed) throw failed;
         }
-        job.stage = 'Проверяем';
-        if (await hash(part, job.ctrl.signal) !== f.sha) { fs.rmSync(part); throw new Error('файл скачался с ошибкой'); }
+        job.stage = tr('Проверяем');
+        if (await hash(part, job.ctrl.signal) !== f.sha) { fs.rmSync(part); throw new Error(tr('файл скачался с ошибкой')); }
         break;
       } catch (e) {
         if (job.ctrl.signal.aborted) throw e;
-        if (e.code === 'ENOSPC') throw new Error('На диске закончилось место');
-        if (attempt === 4) throw new Error(`Не удалось скачать: ${e.message}`);
+        if (e.code === 'ENOSPC') throw new Error(tr('На диске закончилось место'));
+        if (attempt === 4) throw new Error(tr`Не удалось скачать: ${e.message}`);
         await new Promise((r) => setTimeout(r, 1500 * attempt));
       }
     }
     if (f.unzip) {
-      job.stage = 'Распаковываем';
+      job.stage = tr('Распаковываем');
       const into = path.join(DIR, f.unzip);
       fs.mkdirSync(into, { recursive: true });
       await unzip(part, into);
@@ -84,12 +85,12 @@ export function createPacks(DIR, packs = PACKS, unzip = unzipWithWindows) {
       const total = p.files.reduce((a, f) => a + f.mb, 0);
       const got = p.files.reduce((a, f) => a + (has(f) ? f.mb : Math.min(f.mb, sizeOf(partPath(f)) / 1e6)), 0);
       const job = jobs.get(id);
-      return { id, title: p.title, note: p.note, gb: Math.round(total / 100) / 10, ready: ready(id), percent: Math.floor((got / total) * 100), working: Boolean(job && !job.error), stage: job?.stage || '', error: job?.error || '' };
+      return { id, title: tr(p.title), note: tr(p.note), gb: Math.round(total / 100) / 10, ready: ready(id), percent: Math.floor((got / total) * 100), working: Boolean(job && !job.error), stage: job?.stage || '', error: job?.error || '' };
     }),
     start(id) {
-      if (!packs[id]) throw Object.assign(new Error('Такого набора нет'), { http: 404 });
+      if (!packs[id]) throw Object.assign(new Error(tr('Такого набора нет')), { http: 404 });
       if (ready(id) || (jobs.has(id) && !jobs.get(id).error)) return null;
-      const job = { ctrl: new AbortController(), stage: 'Скачиваем', error: '' };
+      const job = { ctrl: new AbortController(), stage: tr('Скачиваем'), error: '' };
       jobs.set(id, job);
       return (async () => {
         try { for (const f of packs[id].files) if (!has(f)) await fetchFile(f, job); jobs.delete(id); } catch (e) {
@@ -108,5 +109,5 @@ export function createPacks(DIR, packs = PACKS, unzip = unzipWithWindows) {
   };
 }
 function unzipWithWindows(zip, into) {
-  return new Promise((ok, no) => execFile(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe'), ['-xf', zip, '-C', into], { windowsHide: true }, (e) => (e ? no(new Error('Не удалось распаковать')) : ok())));
+  return new Promise((ok, no) => execFile(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe'), ['-xf', zip, '-C', into], { windowsHide: true }, (e) => (e ? no(new Error(tr('Не удалось распаковать'))) : ok())));
 }

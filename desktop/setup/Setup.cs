@@ -34,6 +34,7 @@ static class Program {
   [STAThread]
   static int Main(string[] args) {
     version = Assembly.GetExecutingAssembly().GetName().Version.ToString(3);
+    english = English(args); Preview = Has(args, "/PREVIEW");
     bool payload = Assembly.GetExecutingAssembly().GetManifestResourceNames().Contains("engine");
     try {
       if (!payload) return Uninstall(args);
@@ -42,6 +43,21 @@ static class Program {
       new Ui().Install(Has(args, "/SILENT"), args);
       return Ui.Code;
     } finally { Clean(); }
+  }
+
+  // Тот же порядок, что в самой программе (lang.mjs): выбор человека, потом прежние данные на русском, потом язык Windows
+  static bool english;
+  // /PREVIEW показывает окно для снимков: ничего не ставит, не удаляет и не забирает клавиатуру
+  public static bool Preview;
+  static void Pretend(Action<double> progress) { for (int i = 0; i <= 40; i++) { Thread.Sleep(75); if (progress != null) progress(i / 40.0); } }
+  public static string T(string ru, string en) { return english ? en : ru; }
+  static bool English(string[] args) {
+    var given = args.FirstOrDefault(a => a.StartsWith("/UILANG=", StringComparison.OrdinalIgnoreCase));
+    if (given != null) return given.EndsWith("en", StringComparison.OrdinalIgnoreCase);
+    string data = IO.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Rafferty AI", "data");
+    try { string saved = File.ReadAllText(IO.Combine(data, "lang.json")); if (saved.Contains("\"en\"")) return true; if (saved.Contains("\"ru\"")) return false; } catch (Exception) { }
+    if (File.Exists(IO.Combine(data, "keys.json")) || File.Exists(IO.Combine(data, "usage.json")) || Directory.Exists(IO.Combine(data, "chats"))) return false;
+    return CultureInfo.CurrentUICulture.TwoLetterISOLanguageName != "ru";
   }
 
   public static bool Has(string[] args, string name) { return args.Any(a => a.Equals(name, StringComparison.OrdinalIgnoreCase)); }
@@ -53,6 +69,7 @@ static class Program {
   public static string ExeIn(string dir) { return IO.Combine(dir, Exe); }
 
   public static int RunEngine(string arguments, Action<double> progress) {
+    if (Preview) { Pretend(progress); return 0; }
     temp = IO.Combine(IO.GetTempPath(), "rafferty-" + Guid.NewGuid().ToString("N"));
     Directory.CreateDirectory(temp);
     string engine = IO.Combine(temp, "engine.exe");
@@ -74,6 +91,7 @@ static class Program {
 
   static int Uninstall(string[] args) {
     string self = Assembly.GetExecutingAssembly().Location;
+    if (Preview) { new Ui().Remove(IO.GetDirectoryName(self)); return Ui.Code; }
     int at = Array.IndexOf(args, "/from");
     if (at < 0) {
       // Папка программы будет удалена вместе с этим файлом, поэтому работаем из копии
@@ -89,14 +107,15 @@ static class Program {
     return Ui.Code;
   }
   public static void RunUninstaller(string dir, bool wipe) {
+    if (Preview) { Pretend(null); return; }
     foreach (var p in Process.GetProcessesByName(IO.GetFileNameWithoutExtension(Exe))) {
       try { if (string.Equals(p.MainModule.FileName, ExeIn(dir), StringComparison.OrdinalIgnoreCase)) { p.Kill(); p.WaitForExit(5000); } } catch (Exception) { }
     }
     string un = IO.Combine(dir, "unins000.exe");
-    if (!File.Exists(un)) throw new Exception("Не нашёлся файл удаления. Установите программу ещё раз и повторите.");
+    if (!File.Exists(un)) throw new Exception(Program.T("Не нашёлся файл удаления. Установите программу ещё раз и повторите.", "The uninstall file is missing. Install the app again and retry."));
     using (var p = Process.Start(new ProcessStartInfo(un, "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /WIPE=" + (wipe ? 1 : 0)) { UseShellExecute = false })) p.WaitForExit();
     for (int i = 0; i < 240 && (File.Exists(un) || File.Exists(ExeIn(dir))); i++) Thread.Sleep(250);
-    if (File.Exists(ExeIn(dir))) throw new Exception("Часть файлов занята другой программой. Перезагрузите компьютер и повторите.");
+    if (File.Exists(ExeIn(dir))) throw new Exception(Program.T("Часть файлов занята другой программой. Перезагрузите компьютер и повторите.", "Some files are in use by another app. Restart your computer and try again."));
   }
 }
 
@@ -107,19 +126,23 @@ class Ui {
   Action onGo;
   T Get<T>(string name) where T : class { return w.FindName(name) as T; }
 
-  static readonly string[] Tips = {
-    "Сильнейшие модели складываются в одну очередь",
-    "«Авто» сам выбирает, кто ответит лучше",
-    "Агенты пишут код и помогают на компьютере",
-    "Картинки рисуются прямо в чате",
-    "Модели можно скачать и работать без интернета",
-  };
+  static readonly Lazy<string[]> AllTips = new Lazy<string[]>(() => new[] {
+    Program.T("Сильнейшие модели складываются в одну очередь", "The strongest models line up in one queue"),
+    Program.T("«Авто» сам выбирает, кто ответит лучше", "Auto picks whichever model answers best"),
+    Program.T("Агенты пишут код и помогают на компьютере", "Agents write code and help on your computer"),
+    Program.T("Картинки рисуются прямо в чате", "Draw images right in the chat"),
+    Program.T("Модели можно скачать и работать без интернета", "Download models and work offline"),
+  });
+  static string[] Tips { get { return AllTips.Value; } }
 
   void Build() {
     var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
     using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("window")) w = (Window)XamlReader.Load(s);
+    w.ShowActivated = !Program.Preview;
     stage = Get<Grid>("Stage"); clip = Get<Grid>("Clip"); ring = Get<Ellipse>("Ring"); head = Get<TextBlock>("Head"); sub = Get<TextBlock>("Sub"); foot = Get<TextBlock>("Foot"); folder = Get<TextBlock>("Folder");
     go = Get<Button>("Go"); tune = Get<Button>("Tune"); shut = Get<Button>("Shut"); actions = Get<FrameworkElement>("Actions"); options = Get<FrameworkElement>("Options"); opt = Get<CheckBox>("Opt");
+    tune.Content = Program.T("Настроить", "Options"); Get<TextBlock>("FolderLabel").Text = Program.T("Папка", "Folder"); Get<Button>("Pick").Content = Program.T("Изменить", "Change"); opt.Content = Program.T("Значок на рабочем столе", "Desktop shortcut");
+    Get<Button>("Min").ToolTip = Program.T("Свернуть", "Minimize"); shut.ToolTip = Program.T("Закрыть", "Close");
     clip.SizeChanged += (a, b) => clip.Clip = new RectangleGeometry(new Rect(0, 0, clip.ActualWidth, clip.ActualHeight), 26, 26);
     clip.MouseLeftButtonDown += (a, b) => { if (b.ButtonState == MouseButtonState.Pressed) w.DragMove(); };
     Get<Button>("Min").Click += (a, b) => w.WindowState = WindowState.Minimized;
@@ -219,8 +242,8 @@ class Ui {
     pulse.Stop(); Work(false); Code = 1;
     ring.BeginAnimation(UIElement.OpacityProperty, Anim(null, 0, 0.3));
     Get<Ellipse>("RingBack").BeginAnimation(UIElement.OpacityProperty, Anim(null, 0, 0.3));
-    Say(head, "Не получилось"); Say(sub, text); Say(foot, "");
-    go.Content = "Попробовать снова"; onGo = again; tune.Visibility = Visibility.Collapsed;
+    Say(head, Program.T("Не получилось", "That didn’t work")); Say(sub, text); Say(foot, "");
+    go.Content = Program.T("Попробовать снова", "Try again"); onGo = again; tune.Visibility = Visibility.Collapsed;
     actions.Visibility = Visibility.Visible; Rise(actions, 0.1);
   }
 
@@ -233,9 +256,9 @@ class Ui {
     if (given != null) dir = given.Substring(5).Trim('"');
     folder.Text = dir;
     head.Text = "Rafferty AI";
-    sub.Text = "Сильные ИИ в одном окне:\nчат, картинки, агенты и модели без интернета";
-    go.Content = was == null ? "Установить" : "Обновить";
-    foot.Text = "Версия " + Program.Version + ", займёт около 320 МБ";
+    sub.Text = Program.T("Сильные ИИ в одном окне:\nчат, картинки, агенты и модели без интернета", "The strongest AIs in one window:\nchat, images, agents and offline models");
+    go.Content = was == null ? Program.T("Установить", "Install") : Program.T("Обновить", "Update");
+    foot.Text = Program.T("Версия ", "Version ") + Program.Version + Program.T(", займёт около 320 МБ", ", takes about 320 MB");
     if (was != null) { opt.IsChecked = File.Exists(IO.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Rafferty AI.lnk")); }
     tune.Click += (a, b) => Hide(actions, () => {
       tune.Visibility = Visibility.Collapsed;
@@ -260,8 +283,8 @@ class Ui {
       options.Visibility = Visibility.Collapsed;
       Tight(false);
       Hide(actions);
-      Say(head, was == null ? "Устанавливаем" : "Обновляем");
-      Say(sub, update ? "Чаты и ключи останутся на месте" : Tips[0]);
+      Say(head, was == null ? Program.T("Устанавливаем", "Installing") : Program.T("Обновляем", "Updating"));
+      Say(sub, update ? Program.T("Чаты и ключи останутся на месте", "Your chats and keys stay where they are") : Tips[0]);
       Say(foot, "");
       StartRing();
       if (!update) {
@@ -269,16 +292,16 @@ class Ui {
         tips.Tick += (a, b) => Say(sub, Tips[++tip % Tips.Length]);
         tips.Start();
       }
-      string line = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /LANG=ru /DIR=\"" + to + "\"";
+      string line = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /LANG=" + Program.T("ru", "en") + " /DIR=\"" + to + "\"";
       if (!update) line += opt.IsChecked == true ? " /TASKS=\"desktopicon\"" : " /TASKS=\"\"";
       var ui = Dispatcher.CurrentDispatcher;
       Task.Factory.StartNew(() => Program.RunEngine(line, v => ui.BeginInvoke(new Action(() => target = v)))).ContinueWith(t => ui.BeginInvoke(new Action(() => {
-        if (t.IsFaulted) { var e = t.Exception.GetBaseException(); Fail(e is IOException ? "Не хватает места на диске или нет доступа к временной папке." : e.Message, run); return; }
-        if (t.Result != 0 || !File.Exists(Program.ExeIn(to))) { Fail("Файлы не удалось записать. Закройте Rafferty AI, если она открыта, и проверьте свободное место.", run); return; }
+        if (t.IsFaulted) { var e = t.Exception.GetBaseException(); Fail(e is IOException ? Program.T("Не хватает места на диске или нет доступа к временной папке.", "There isn’t enough disk space, or the temporary folder can’t be used.") : e.Message, run); return; }
+        if (!Program.Preview && (t.Result != 0 || !File.Exists(Program.ExeIn(to)))) { Fail(Program.T("Файлы не удалось записать. Закройте Rafferty AI, если она открыта, и проверьте свободное место.", "The files couldn’t be written. Close Rafferty AI if it’s open and check your free space."), run); return; }
         Code = 0;
-        Action open = () => { Process.Start(new ProcessStartInfo(Program.ExeIn(to)) { UseShellExecute = false, WorkingDirectory = to }); Leave(); };
+        Action open = () => { if (!Program.Preview) Process.Start(new ProcessStartInfo(Program.ExeIn(to)) { UseShellExecute = false, WorkingDirectory = to }); Leave(); };
         if (update) { target = 1; Work(false); if (args.Any(a => a.Equals("/RELAUNCH=1", StringComparison.OrdinalIgnoreCase))) open(); else Leave(); return; }
-        Finish("Готово", "Rafferty AI установлена и ждёт первого вопроса", "Открыть", open);
+        Finish(Program.T("Готово", "All set"), Program.T("Rafferty AI установлена и ждёт первого вопроса", "Rafferty AI is installed and ready for your first question"), Program.T("Открыть", "Open"), open);
       })));
     };
     onGo = run;
@@ -288,26 +311,26 @@ class Ui {
   static string Unusable(string dir) {
     try {
       string up = dir;
-      while (!Directory.Exists(up)) { up = IO.GetDirectoryName(up); if (up == null) return "Такого диска нет. Выберите другую папку."; }
+      while (!Directory.Exists(up)) { up = IO.GetDirectoryName(up); if (up == null) return Program.T("Такого диска нет. Выберите другую папку.", "There’s no such drive. Choose another folder."); }
       string probe = IO.Combine(up, "rafferty-" + Guid.NewGuid().ToString("N"));
       File.WriteAllText(probe, ""); File.Delete(probe);
-      if (new DriveInfo(IO.GetPathRoot(up)).AvailableFreeSpace < 600L << 20) return "На этом диске меньше 600 МБ свободного места.";
+      if (new DriveInfo(IO.GetPathRoot(up)).AvailableFreeSpace < 600L << 20) return Program.T("На этом диске меньше 600 МБ свободного места.", "This drive has less than 600 MB of free space.");
       return null;
-    } catch (UnauthorizedAccessException) { return "В эту папку нельзя записывать без прав администратора. Выберите другую."; } catch (Exception) { return "Эта папка не подходит. Выберите другую."; }
+    } catch (UnauthorizedAccessException) { return Program.T("В эту папку нельзя записывать без прав администратора. Выберите другую.", "This folder needs administrator rights. Choose another one."); } catch (Exception) { return Program.T("Эта папка не подходит. Выберите другую.", "This folder won’t work. Choose another one."); }
   }
 
   // ---------- удаление ----------
   public void Remove(string dir) {
     Build();
-    head.Text = "Удалить Rafferty AI?";
+    head.Text = Program.T("Удалить Rafferty AI?", "Uninstall Rafferty AI?");
     head.FontSize = 34;
-    sub.Text = "Если программа открыта, она закроется";
-    go.Content = "Удалить";
-    tune.Content = "Оставить";
+    sub.Text = Program.T("Если программа открыта, она закроется", "If the app is open, it will close");
+    go.Content = Program.T("Удалить", "Uninstall");
+    tune.Content = Program.T("Оставить", "Keep it");
     tune.Click += (a, b) => Leave();
     Get<FrameworkElement>("FolderRow").Visibility = Visibility.Collapsed;
     opt.IsChecked = false;
-    opt.Content = "Стереть ключи, чаты и скачанные модели";
+    opt.Content = Program.T("Стереть ключи, чаты и скачанные модели", "Erase keys, chats and downloaded models");
     options.Visibility = Visibility.Visible; Tight();
     var box = (Grid)actions.Parent;
     box.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); box.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -320,12 +343,12 @@ class Ui {
       options.Visibility = Visibility.Collapsed;
       Tight(false);
       Hide(actions);
-      Say(head, "Удаляем"); Say(sub, "Несколько секунд");
+      Say(head, Program.T("Удаляем", "Uninstalling")); Say(sub, Program.T("Несколько секунд", "Just a few seconds"));
       StartRing(); target = 0.9;
       var ui = Dispatcher.CurrentDispatcher;
       Task.Factory.StartNew(() => Program.RunUninstaller(dir, wipe)).ContinueWith(t => ui.BeginInvoke(new Action(() => {
         if (t.IsFaulted) Fail(t.Exception.GetBaseException().Message, run);
-        else Finish("Удалено", wipe ? "Программа и все её данные стёрты" : "Чаты и ключи сохранились: они пригодятся, если вернётесь", "Закрыть", Leave);
+        else Finish(Program.T("Удалено", "Uninstalled"), wipe ? Program.T("Программа и все её данные стёрты", "The app and all its data are gone") : Program.T("Чаты и ключи сохранились: они пригодятся, если вернётесь", "Your chats and keys are kept in case you come back"), Program.T("Закрыть", "Close"), Leave);
       })));
     };
     onGo = run;
@@ -349,7 +372,7 @@ static class FolderDialog {
   interface IItem { void BindToHandler(); void GetParent(); void GetDisplayName(uint kind, [MarshalAs(UnmanagedType.LPWStr)] out string name); }
   public static string Show(IntPtr owner) {
     var d = (IDialog)new Dialog();
-    uint o; d.GetOptions(out o); d.SetOptions(o | 0x20 | 0x40); d.SetTitle("Куда установить Rafferty AI");
+    uint o; d.GetOptions(out o); d.SetOptions(o | 0x20 | 0x40); d.SetTitle(Program.T("Куда установить Rafferty AI", "Where to install Rafferty AI"));
     if (d.Show(owner) != 0) return null;
     IItem i; d.GetResult(out i);
     string n; i.GetDisplayName(0x80058000, out n);

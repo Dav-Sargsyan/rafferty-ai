@@ -7,7 +7,7 @@ import path from 'node:path';
 import http from 'node:http';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-test-'));
-process.env.DATA_DIR = dir;
+process.env.RAFFERTY_LANG = 'ru'; process.env.DATA_DIR = dir;
 process.env.OFFLINE_DIR = path.join(dir, 'offline');
 process.env.AUTO_WAIT_MS = '150';
 const realFetch = globalThis.fetch;

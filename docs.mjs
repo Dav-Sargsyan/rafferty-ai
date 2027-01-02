@@ -1,6 +1,7 @@
 // Текст из PDF, Word, Excel и PowerPoint
 import zlib from 'node:zlib';
 import path from 'node:path';
+import { tr } from './lang.mjs';
 
 export const isDoc = (name) => /\.(pdf|docx|xlsx|pptx|odt)$/i.test(name);
 const xml = (s) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&#(x?)([0-9a-f]+);/gi, (_, x, n) => String.fromCodePoint(parseInt(n, x ? 16 : 10))).replace(/&amp;/g, '&');
@@ -9,7 +10,7 @@ const xml = (s) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;
 function unzip(buf, want) {
   let end = buf.length - 22;
   while (end >= 0 && buf.readUInt32LE(end) !== 0x06054b50) end--;
-  if (end < 0) throw new Error('Файл повреждён или защищён паролем');
+  if (end < 0) throw new Error(tr('Файл повреждён или защищён паролем'));
   const out = new Map();
   let at = buf.readUInt32LE(end + 16);
   let total = 0;
@@ -21,7 +22,7 @@ function unzip(buf, want) {
       const raw = buf.subarray(from, from + size);
       const data = method === 8 ? zlib.inflateRawSync(raw, { maxOutputLength: 60_000_000 }) : raw;
       total += data.length;
-      if (total > 120_000_000) throw new Error('Документ слишком большой');
+      if (total > 120_000_000) throw new Error(tr('Документ слишком большой'));
       out.set(name, data.toString('utf8'));
     }
     at += 46 + nameLen + extra + comment;
@@ -46,7 +47,7 @@ function excel(files) {
       }
       return Array.from(line, (x) => x ?? '').join('\t');
     });
-    return `## ${names[i] || `Лист ${i + 1}`}\n${rows.join('\n')}`;
+    return `## ${names[i] || tr`Лист ${i + 1}`}\n${rows.join('\n')}`;
   }).join('\n\n');
 }
 async function pdf(buf) {
@@ -57,7 +58,7 @@ async function pdf(buf) {
   lib.GlobalWorkerOptions.workerSrc = new URL('./vendor/pdfjs/pdf.worker.min.mjs', import.meta.url).href;
   let doc;
   let task;
-  try { task = lib.getDocument({ data: new Uint8Array(buf), isEvalSupported: false, disableFontFace: true, useSystemFonts: false, verbosity: 0 }); doc = await task.promise; } catch (e) { throw new Error(/password/i.test(e.message) ? 'PDF защищён паролем' : 'PDF не открылся: файл повреждён'); }
+  try { task = lib.getDocument({ data: new Uint8Array(buf), isEvalSupported: false, disableFontFace: true, useSystemFonts: false, verbosity: 0 }); doc = await task.promise; } catch (e) { throw new Error(/password/i.test(e.message) ? tr('PDF защищён паролем') : tr('PDF не открылся: файл повреждён')); }
   const pages = [];
   let size = 0;
   for (let n = 1; n <= doc.numPages && size < 400_000; n++) {
@@ -77,16 +78,16 @@ async function pdf(buf) {
   }
   const count = doc.numPages;
   await task.destroy();
-  if (pages.join('').replace(/\s/g, '').length < 20) throw Object.assign(new Error('В этом PDF нет текста, только изображения'), { scan: true });
-  return pages.map((t, i) => `[Страница ${i + 1} из ${count}]\n${t}`).join('\n\n');
+  if (pages.join('').replace(/\s/g, '').length < 20) throw Object.assign(new Error(tr('В этом PDF нет текста, только изображения')), { scan: true });
+  return pages.map((t, i) => tr`[Страница ${i + 1} из ${count}]\n${t}`).join('\n\n');
 }
 export async function readDoc(name, buf) {
   const ext = path.extname(name).toLowerCase();
   let text;
   if (ext === '.pdf') text = await pdf(buf);
   else if (ext === '.docx') { const f = unzip(buf, /^word\/(document|footnotes)\.xml$/); text = wordText(f.get('word/document.xml') || '') + (f.has('word/footnotes.xml') ? `\n\n${wordText(f.get('word/footnotes.xml'))}` : ''); } else if (ext === '.xlsx') text = excel(unzip(buf, /^xl\/(sharedStrings|workbook)\.xml$|^xl\/worksheets\/sheet\d+\.xml$/));
-  else if (ext === '.pptx') { const f = unzip(buf, /^ppt\/slides\/slide\d+\.xml$/); text = [...f.keys()].sort((a, b) => num(a) - num(b)).map((k, i) => `[Слайд ${i + 1}]\n${xml(f.get(k).replace(/<\/a:p>/g, '\n').replace(/<[^>]+>/g, '')).trim()}`).join('\n\n'); } else if (ext === '.odt') text = xml((unzip(buf, /^content\.xml$/).get('content.xml') || '').replace(/<\/text:(p|h)>/g, '\n').replace(/<[^>]+>/g, '')).trim();
-  else throw new Error('Такой файл пока не читаю');
-  if (!text.trim()) throw new Error('В документе не нашлось текста');
+  else if (ext === '.pptx') { const f = unzip(buf, /^ppt\/slides\/slide\d+\.xml$/); text = [...f.keys()].sort((a, b) => num(a) - num(b)).map((k, i) => tr`[Слайд ${i + 1}]\n${xml(f.get(k).replace(/<\/a:p>/g, '\n').replace(/<[^>]+>/g, '')).trim()}`).join('\n\n'); } else if (ext === '.odt') text = xml((unzip(buf, /^content\.xml$/).get('content.xml') || '').replace(/<\/text:(p|h)>/g, '\n').replace(/<[^>]+>/g, '')).trim();
+  else throw new Error(tr('Такой файл пока не читаю'));
+  if (!text.trim()) throw new Error(tr('В документе не нашлось текста'));
   return text;
 }

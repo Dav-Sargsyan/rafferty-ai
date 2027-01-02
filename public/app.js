@@ -53,10 +53,10 @@ const btn = (text, onclick, cls = '') => el('button', { type: 'button', classNam
 const SIGNS = {
   auto: ['A', '#7a5cff'], kilo: ['K', '#f4c430'], pollinations: ['P', '#ff7aa8'], llm7: ['7', '#8b7bff'], ovh: ['O', '#2f6bff'], google: ['G', '#4c8bf5'], groq: ['Q', '#f2593a'],
   openrouter: ['R', '#6a74f0'], nvidia: ['N', '#7cbb12'], zai: ['Z', '#24a8c9'], cohere: ['C', '#e88a6d'], cloudflare: ['F', '#f58a2c'], openai: ['O', '#1c9e7c'], anthropic: ['A', '#c96f4e'],
-  xai: ['X', '#8c8c94'], deepseek: ['D', '#4f6df0'], mistral: ['M', '#fa6b23'], cerebras: ['C', '#e4572e'], huggingface: ['H', '#ffcf40'], custom: ['+', '#8c8c94'], ollama: ['П', '#5fb58a'], lmstudio: ['L', '#7f6bf2'],
+  xai: ['X', '#8c8c94'], deepseek: ['D', '#4f6df0'], mistral: ['M', '#fa6b23'], cerebras: ['C', '#e4572e'], huggingface: ['H', '#ffcf40'], custom: ['+', '#8c8c94'], ollama: [tr('П'), '#5fb58a'], lmstudio: ['L', '#7f6bf2'],
   meta: ['M', '#3d7cf5'], moonshot: ['K', '#5a6cf0'], qwen: ['Q', '#8463e8'], step: ['S', '#22b0a5'], inkling: ['I', '#c25fd0'], minimax: ['M', '#ef5b7b'], ibm: ['I', '#4a78e0'],
   agnes: ['A', '#ff6f91'], requesty: ['R', '#3fb6a8'], sealion: ['S', '#e0573d'], vercel: ['V', '#9a9aa2'], bonsai: ['B', '#69a84f'], xiaomi: ['M', '#ff7a1a'],
-  local: ['П', '#5fb58a'], horde: ['H', '#d06ad8'],
+  local: [tr('П'), '#5fb58a'], horde: ['H', '#d06ad8'],
 };
 function ava(id, small) {
   const [letter, color] = SIGNS[id] || ['?', '#8c8c94'];
@@ -68,7 +68,7 @@ function ava(id, small) {
 }
 const UPPER = /^(gpt|oss|glm|api|vl|lfm|it|qat|ocr|\d+(\.\d+)?[bkm]|[ae]\d+b|gguf|fp\d+)$/i;
 function pretty(id) {
-  const special = { 'kilo-auto/free': 'Kilo Auto', 'openrouter/free': 'Случайная бесплатная', 'openai-fast': 'GPT быстрая' }[id];
+  const special = { 'kilo-auto/free': 'Kilo Auto', 'openrouter/free': tr('Случайная бесплатная'), 'openai-fast': tr('GPT быстрая') }[id];
   if (special) return special;
   return id.split('/').pop().replace(/[:-]free$/, '').split(/[-_: ]+/).map((w) => (UPPER.test(w) ? w.toUpperCase() : w.charAt(0).toUpperCase() + w.slice(1))).join(' ');
 }
@@ -100,9 +100,9 @@ let compare = load('compare', []);
 // ---------- мелочи ----------
 const api = async (url, method = 'GET', body) => {
   const res = await fetch(url, { method, headers: body ? { 'content-type': 'application/json' } : {}, body: body && JSON.stringify(body) })
-    .catch(() => { throw new Error('Программа закрыта. Запустите start.bat ещё раз.'); });
+    .catch(() => { throw new Error(tr('Программа закрыта. Запустите start.bat ещё раз.')); });
   const j = await res.json().catch(() => null);
-  if (!res.ok) throw new Error(j?.error?.message || `Ошибка ${res.status}`);
+  if (!res.ok) throw new Error(j?.error?.message || tr`Ошибка ${res.status}`);
   return j;
 };
 let toastTimer;
@@ -122,20 +122,20 @@ function openBox(cls, ...kids) {
 const closeBox = () => $('box').close();
 $('box').addEventListener('click', (e) => { if (e.target === $('box') || $('box').classList.contains('photo')) closeBox(); });
 const confirmBox = (title, text, action, run, cls = 'danger') => openBox('', el('h2', { textContent: title }), el('p', { textContent: text }),
-  el('div', { className: 'end' }, btn('Отмена', closeBox), btn(action, () => { closeBox(); tryDo(async () => run()); }, cls)));
+  el('div', { className: 'end' }, btn(tr('Отмена'), closeBox), btn(action, () => { closeBox(); tryDo(async () => run()); }, cls)));
 const zoom = (src, alt) => openBox('photo', el('img', { src, alt }));
 const copyText = async (text, node) => {
   await navigator.clipboard.writeText(text);
-  if (!node) return toast('Скопировано');
+  if (!node) return toast(tr('Скопировано'));
   const old = [...node.childNodes];
-  node.replaceChildren(node.classList.contains('icon') ? icon('check') : 'Скопировано');
+  node.replaceChildren(node.classList.contains('icon') ? icon('check') : tr('Скопировано'));
   setTimeout(() => node.replaceChildren(...old), 1400);
 };
 document.addEventListener('click', (e) => {
   const b = e.target.closest('.code .copy');
   if (b) copyText(b.closest('.code').querySelector('code').textContent, b);
 });
-const seconds = (ms) => (ms < 90_000 ? `${(ms / 1000).toLocaleString('ru', { maximumFractionDigits: 1 })} с` : `${Math.round(ms / 60_000)} мин`);
+const seconds = (ms) => (ms < 90_000 ? tr`${(ms / 1000).toLocaleString(LOCALE, { maximumFractionDigits: 1 })} с` : tr`${Math.round(ms / 60_000)} мин`);
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 // Плавно перетекает из одного вида в другой: поле ввода съезжает вниз, экраны сменяются
 const morph = (fn) => { if (QUICK || !document.startViewTransition || calm.matches || document.hidden) return fn(); document.startViewTransition(fn); };
@@ -192,7 +192,7 @@ async function ask(useModel, messages, msg, onChange, signal) {
   const slow = setTimeout(() => { msg.slow = true; onChange(); }, 12_000);
   try {
     const res = await fetch('/v1/chat/completions', { method: 'POST', signal, headers: { 'content-type': 'application/json', 'x-rafferty': 'compare' }, body: JSON.stringify({ model: useModel, messages, stream: true }) });
-    if (!res.ok) throw new Error((await res.json().catch(() => null))?.error?.message || `Ошибка ${res.status}`);
+    if (!res.ok) throw new Error((await res.json().catch(() => null))?.error?.message || tr`Ошибка ${res.status}`);
     msg.via = decodeURIComponent(res.headers.get('x-routed-via') || '');
     const reader = res.body.getReader();
     const dec = new TextDecoder();
@@ -209,7 +209,7 @@ async function ask(useModel, messages, msg, onChange, signal) {
         if (!line.startsWith('data:')) continue;
         let j;
         try { j = JSON.parse(line.slice(5)); } catch { continue; }
-        if (j.error) { msg.error = j.error.message || 'Ответ оборвался'; continue; }
+        if (j.error) { msg.error = j.error.message || tr('Ответ оборвался'); continue; }
         const d = j.choices?.[0]?.delta || {};
         if (typeof d.content === 'string') raw += d.content;
         reasoning += d.reasoning || d.reasoning_content || '';
@@ -220,10 +220,10 @@ async function ask(useModel, messages, msg, onChange, signal) {
       msg.reasoning = reasoning + (t ? t[1] : '');
       onChange();
     }
-    if (!msg.content && !msg.error) msg.error = 'Модель не прислала текст. Попробуйте ещё раз или выберите другую.';
+    if (!msg.content && !msg.error) msg.error = tr('Модель не прислала текст. Попробуйте ещё раз или выберите другую.');
   } catch (e) {
     if (signal.aborted) msg.stopped = true;
-    else msg.error = e instanceof TypeError ? 'Программа закрыта. Запустите start.bat ещё раз.' : e.message;
+    else msg.error = e instanceof TypeError ? tr('Программа закрыта. Запустите start.bat ещё раз.') : e.message;
   }
   clearTimeout(slow);
   msg.ms = Math.round(performance.now() - started);
@@ -238,59 +238,59 @@ function answerBody(m) {
     else if (m.live) {
       const bar = el('div', { className: 'bar', hidden: m.progress === null || m.progress === undefined }, el('i'));
       bar.firstChild.style.width = `${(m.progress || 0) * 100}%`;
-      box.append(el('div', { className: 'art' }, el('div', { className: `canvas ${m.size}` }, el('i', { className: 'blob' }), el('i', { className: 'blob two' }), el('i', { className: 'blob three' }), el('span', { textContent: m.stage || 'Начинаем' }), bar)));
+      box.append(el('div', { className: 'art' }, el('div', { className: `canvas ${m.size}` }, el('i', { className: 'blob' }), el('i', { className: 'blob two' }), el('i', { className: 'blob three' }), el('span', { textContent: m.stage || tr('Начинаем') }), bar)));
     }
   }
-  if (m.reasoning) box.append(el('details', { className: 'think' }, el('summary', {}, m.live && !m.content ? el('span', { className: 'shine', textContent: 'Думает' }) : 'Ход мысли', icon('right')), el('div', { textContent: m.reasoning })));
+  if (m.reasoning) box.append(el('details', { className: 'think' }, el('summary', {}, m.live && !m.content ? el('span', { className: 'shine', textContent: tr('Думает') }) : tr('Ход мысли'), icon('right')), el('div', { textContent: m.reasoning })));
   if (m.content) box.append(el('div', { className: 'md', innerHTML: markdown(m.content) }));
-  if (m.live && !m.content && m.kind !== 'image') box.append(el('div', { className: 'dot', role: 'img', ariaLabel: 'Модель отвечает' }), m.slow && !m.reasoning ? el('div', { className: 'wait', textContent: 'Модель долго молчит. Можно подождать или остановить и выбрать другую.' }) : '');
+  if (m.live && !m.content && m.kind !== 'image') box.append(el('div', { className: 'dot', role: 'img', ariaLabel: tr('Модель отвечает') }), m.slow && !m.reasoning ? el('div', { className: 'wait', textContent: tr('Модель долго молчит. Можно подождать или остановить и выбрать другую.') }) : '');
   if (m.error) box.append(el('div', { className: 'fail' }, m.error));
-  if (m.stopped) box.append(el('div', { className: 'wait', textContent: 'Остановлено' }));
+  if (m.stopped) box.append(el('div', { className: 'wait', textContent: tr('Остановлено') }));
   return box;
 }
-const setSend = (b, on) => { b.replaceChildren(icon(on ? 'stop' : 'up')); b.ariaLabel = on ? 'Остановить' : 'Отправить'; b.title = b.ariaLabel; };
-const HELLO = [[5, 'Доброе утро'], [12, 'Добрый день'], [18, 'Добрый вечер'], [23, 'Не спится?']];
+const setSend = (b, on) => { b.replaceChildren(icon(on ? 'stop' : 'up')); b.ariaLabel = on ? tr('Остановить') : tr('Отправить'); b.title = b.ariaLabel; };
+const HELLO = [[5, tr('Доброе утро')], [12, tr('Добрый день')], [18, tr('Добрый вечер')], [23, tr('Не спится?')]];
 function greet(name) {
   const h = new Date().getHours();
-  const text = name || `${(HELLO.findLast(([from]) => h >= from) || HELLO[3])[1]}${h >= 5 && h < 23 ? '. Чем займёмся?' : ' Чем займёмся?'}`;
+  const text = name || `${(HELLO.findLast(([from]) => h >= from) || HELLO[3])[1]}${h >= 5 && h < 23 ? tr('. Чем займёмся?') : tr(' Чем займёмся?')}`;
   $('helloText').replaceChildren(...text.split(' ').flatMap((w, i) => { const s = el('span', { textContent: w }); s.style.animationDelay = `${120 + i * 70}ms`; return [s, ' ']; }));
 }
 const IDEAS = [
-  ['search', 'Найти', () => put('Найди в интернете ')],
-  ['brush', 'Нарисовать', () => { chat.draw(true); $('chatInput').focus(); }],
-  ['code', 'Сайт или игра', () => put('Сделай и покажи ')],
-  ['doc', 'Документ', () => put('Сделай документ Word: ')],
-  ['screen', 'На компьютере', () => put('Сделай на моём компьютере: ')],
+  ['search', tr('Найти'), () => put(tr('Найди в интернете '))],
+  ['brush', tr('Нарисовать'), () => { chat.draw(true); $('chatInput').focus(); }],
+  ['code', tr('Сайт или игра'), () => put(tr('Сделай и покажи '))],
+  ['doc', tr('Документ'), () => put(tr('Сделай документ Word: '))],
+  ['screen', tr('На компьютере'), () => put(tr('Сделай на моём компьютере: '))],
 ];
 function put(text) { chat.draw(false); $('chatInput').value = text; grow($('chatInput')); $('chatInput').focus(); }
 $('ideas').append(...IDEAS.map(([i, text, onclick]) => el('button', { type: 'button', onclick }, icon(i), text)));
 
 // ---------- модели по задачам ----------
 const TASKS = {
-  best: { title: 'Для всего', icon: 'spark', auto: 'Сильнейшая из свободных', text: 'Вопросы, тексты, учёба, анализ. Чем выше в списке, тем умнее.' },
-  code: { title: 'Код', icon: 'code', auto: 'Лучшая для программирования', text: 'Программы, сайты, поиск ошибок. Порядок по тестам на написание кода.' },
-  fast: { title: 'Быстрые', icon: 'bolt', auto: 'Отвечает почти сразу', text: 'Перевести, сократить, подсказать. Скорость измерена на ваших запросах.' },
-  photo: { title: 'Фото', icon: 'image', auto: 'Лучше всех понимает снимки', text: 'Разбирают фотографии, скриншоты и документы.' },
+  best: { title: tr('Для всего'), icon: 'spark', auto: tr('Сильнейшая из свободных'), text: tr('Вопросы, тексты, учёба, анализ. Чем выше в списке, тем умнее.') },
+  code: { title: tr('Код'), icon: 'code', auto: tr('Лучшая для программирования'), text: tr('Программы, сайты, поиск ошибок. Порядок по тестам на написание кода.') },
+  fast: { title: tr('Быстрые'), icon: 'bolt', auto: tr('Отвечает почти сразу'), text: tr('Перевести, сократить, подсказать. Скорость измерена на ваших запросах.') },
+  photo: { title: tr('Фото'), icon: 'image', auto: tr('Лучше всех понимает снимки'), text: tr('Разбирают фотографии, скриншоты и документы.') },
 };
 // В меню выбора у моделей без тестов своя вкладка, чтобы не листать до них весь рейтинг
-const PICK_TABS = { ...TASKS, fresh: { title: 'Новые', icon: 'spark' } };
-const STRENGTH = ['Без оценки', 'Лёгкая', 'Простая', 'Средняя', 'Сильная', 'Очень сильная'];
+const PICK_TABS = { ...TASKS, fresh: { title: tr('Новые'), icon: 'spark' } };
+const STRENGTH = [tr('Без оценки'), tr('Лёгкая'), tr('Простая'), tr('Средняя'), tr('Сильная'), tr('Очень сильная')];
 const USES = {
-  best: ['Нет независимых тестов', 'Мелочи: перевести, сократить, подсказать', 'Простые вопросы и короткие тексты', 'Повседневные вопросы, тексты, учёба', 'Почти любые задачи, в том числе сложные', 'Сложные вопросы, анализ, большие тексты'],
-  code: ['Нет независимых тестов', 'Простые фрагменты', 'Простые фрагменты и пояснения', 'Небольшие скрипты и правки', 'Сайты, скрипты, поиск ошибок', 'Целые программы и трудные ошибки'],
+  best: [tr('Нет независимых тестов'), tr('Мелочи: перевести, сократить, подсказать'), tr('Простые вопросы и короткие тексты'), tr('Повседневные вопросы, тексты, учёба'), tr('Почти любые задачи, в том числе сложные'), tr('Сложные вопросы, анализ, большие тексты')],
+  code: [tr('Нет независимых тестов'), tr('Простые фрагменты'), tr('Простые фрагменты и пояснения'), tr('Небольшие скрипты и правки'), tr('Сайты, скрипты, поиск ошибок'), tr('Целые программы и трудные ошибки')],
 };
-const speedText = (ms) => (!ms ? '' : ms < 900 ? 'мгновенно' : ms < 2200 ? 'быстро' : ms < 7000 ? 'думает несколько секунд' : 'отвечает не сразу');
+const speedText = (ms) => (!ms ? '' : ms < 900 ? tr('мгновенно') : ms < 2200 ? tr('быстро') : ms < 7000 ? tr('думает несколько секунд') : tr('отвечает не сразу'));
 const ranked = (t) => families.filter((f) => !f.local && ({ best: f.mind, code: f.code, fast: f.ms && f.ms < 1500 && f.mind, photo: f.sees && f.mind })[t])
   .sort((a, b) => (t === 'code' ? b.code - a.code || b.mind - a.mind : t === 'fast' ? a.ms - a.mind * 40 - (b.ms - b.mind * 40) : b.mind - a.mind));
 function bars(n, label) {
-  const b = el('span', { className: 'bars', title: `${label}: ${STRENGTH[n].toLowerCase()}`, role: 'img', ariaLabel: `${label}: ${n} из 5` }, [1, 2, 3, 4, 5].map((i) => el('i', { className: i <= n ? 'on' : '' })));
+  const b = el('span', { className: 'bars', title: `${label}: ${STRENGTH[n].toLowerCase()}`, role: 'img', ariaLabel: tr`${label}: ${n} из 5` }, [1, 2, 3, 4, 5].map((i) => el('i', { className: i <= n ? 'on' : '' })));
   [...b.children].forEach((x, i) => { x.style.animationDelay = `${i * 60}ms`; });
   return b;
 }
 const autoId = (t) => (t === 'best' ? 'auto' : `auto/${t}`);
 const isAutoId = (m) => m === 'auto' || m.startsWith('auto/');
 function nameOf(m) {
-  if (isAutoId(m)) return m === 'auto' ? 'Авто' : `Авто: ${TASKS[m.slice(5)]?.title.toLowerCase() || ''}`;
+  if (isAutoId(m)) return m === 'auto' ? tr('Авто') : tr`Авто: ${TASKS[m.slice(5)]?.title.toLowerCase() || ''}`;
   if (m.startsWith('family/')) { const f = famOf(m.slice(7)); return f ? famName(f) : pretty(m); }
   return pretty(split(m)[1]);
 }
@@ -298,7 +298,7 @@ const signOf = (m, small) => (isAutoId(m) ? ava('auto', small) : m.startsWith('f
 function tabs(items, active, onpick) {
   const box = el('div', { className: 'seg', role: 'tablist' });
   const slider = el('i', { className: 'slider' });
-  box.append(slider, ...Object.entries(items).map(([id, t]) => el('button', { type: 'button', role: 'tab', ariaSelected: String(id === active), onclick: () => onpick(id) }, icon(t.icon), t.title)));
+  box.append(slider, ...Object.entries(items).map(([id, t]) => el('button', { type: 'button', role: 'tab', ariaSelected: String(id === active), onclick: () => onpick(id) }, t.icon && icon(t.icon), t.title)));
   box.dataset.active = active;
   requestAnimationFrame(() => {
     const b = box.querySelector('[aria-selected=true]');
@@ -317,14 +317,14 @@ function swapTabs(host, items, active, onpick) {
   if (s) next.dataset.from = JSON.stringify({ l: s.offsetLeft, w: s.offsetWidth, t: s.offsetTop });
   if (old) old.replaceWith(next); else host.prepend(next);
 }
-const chooseAndChat = (m) => { chat.open(null); setModel(m); toast(`Отвечать будет ${nameOf(m)}`); };
+const chooseAndChat = (m) => { chat.open(null); setModel(m); toast(tr`Отвечать будет ${nameOf(m)}`); };
 function familyRow(f, i, t) {
   const n = t === 'code' ? f.codeLevel : f.level;
-  const extra = [f.busy ? 'сейчас занята' : speedText(f.ms), t !== 'photo' && f.sees && 'понимает фото', f.sources.length > 1 && `${f.sources.length} источника`.replace(/^([5-9]|\d\d) источника/, '$1 источников')].filter(Boolean).join(', ');
+  const extra = [f.busy ? tr('сейчас занята') : speedText(f.ms), t !== 'photo' && f.sees && tr('понимает фото'), f.sources.length > 1 && chat.plural(f.sources.length, 'источник', 'источника', 'источников')].filter(Boolean).join(', ');
   const row = el('button', { type: 'button', className: `rank${f.busy ? ' busy' : ''}`, onclick: () => chooseAndChat(`family/${f.key}`) },
     el('span', { className: 'place', textContent: n ? i + 1 : '' }), famAva(f.key),
     el('span', { className: 'what' }, el('b', { textContent: famName(f) }), el('small', { textContent: (USES[t] || USES.best)[n] }), extra && el('small', { className: 'extra', textContent: extra.charAt(0).toUpperCase() + extra.slice(1) })),
-    el('span', { className: 'power' }, n ? bars(n, t === 'code' ? 'Код' : 'Сила') : '', el('small', { textContent: STRENGTH[n] })));
+    el('span', { className: 'power' }, n ? bars(n, t === 'code' ? tr('Код') : tr('Сила')) : '', el('small', { textContent: STRENGTH[n] })));
   row.style.setProperty('--i', Math.min(i, 12));
   return el('div', { className: 'rankrow' }, row, star(`family/${f.key}`, famName(f)));
 }
@@ -332,7 +332,7 @@ function familyRow(f, i, t) {
 let fav = load('fav', []);
 const isFav = (id) => fav.includes(id);
 function star(id, name) {
-  const label = (x, on) => { x.classList.toggle('on', on); x.ariaPressed = String(on); x.title = x.ariaLabel = on ? `Убрать из избранного: ${name}` : `В избранное: ${name}`; };
+  const label = (x, on) => { x.classList.toggle('on', on); x.ariaPressed = String(on); x.title = x.ariaLabel = on ? tr`Убрать из избранного: ${name}` : tr`В избранное: ${name}`; };
   const b = el('button', { type: 'button', className: 'icon star', onclick: (e) => {
     e.stopPropagation();
     fav = isFav(id) ? fav.filter((x) => x !== id) : [...fav, id];
@@ -340,7 +340,7 @@ function star(id, name) {
     const on = isFav(id);
     // Все звёздочки этой модели на экране меняются сразу, список под рукой не прыгает
     for (const x of document.querySelectorAll('.star')) if (x.dataset.id === id) label(x, on);
-    toast(on ? `${name} в избранном` : `${name} больше не в избранном`);
+    toast(on ? tr`${name} в избранном` : tr`${name} больше не в избранном`);
     if (modelTab === 'fav' && !$('view-models').hidden && !$('picker').open) renderModels();
   } }, icon('star'));
   b.dataset.id = id; label(b, isFav(id));
@@ -349,11 +349,11 @@ function star(id, name) {
 const untested = () => families.filter((f) => !f.local && !f.mind).sort((a, b) => (a.busy ? 1 : 0) - (b.busy ? 1 : 0) || famName(a).localeCompare(famName(b)));
 let modelTab = 'best';
 let showAll = false;
-const MODEL_TABS = { fav: { title: 'Избранное', icon: 'star', text: 'Ваши модели. Они же показываются первыми в меню выбора.' }, ...TASKS, draw: { title: 'Рисование', icon: 'brush', text: 'Создают картинки по описанию.' }, offline: { title: 'Без интернета', icon: 'offline', text: 'Скачиваются один раз и работают на вашем компьютере без лимитов.' } };
+const MODEL_TABS = { fav: { title: tr('Избранное'), icon: 'star', text: tr('Ваши модели. Они же показываются первыми в меню выбора.') }, ...TASKS, draw: { title: tr('Рисование'), icon: 'brush', text: tr('Создают картинки по описанию.') }, offline: { title: tr('Без интернета'), icon: 'offline', text: tr('Скачиваются один раз и работают на вашем компьютере без лимитов.') } };
 function renderModels() {
   if (document.activeElement?.id === 'pullName') return;
   const page = $('models');
-  if (!page.firstChild) page.append(el('h1', { textContent: 'Модели' }), el('p', { id: 'modelText' }), el('div', { id: 'modelTabs' }), el('div', { id: 'modelList' }));
+  if (!page.firstChild) page.append(el('h1', { textContent: tr('Модели') }), el('p', { id: 'modelText' }), el('div', { id: 'modelTabs' }), el('div', { id: 'modelList' }));
   const t = MODEL_TABS[modelTab];
   $('modelText').textContent = t.text;
   if ($('modelTabs').querySelector('.seg')?.dataset.active !== modelTab) swapTabs($('modelTabs'), MODEL_TABS, modelTab, (id) => { modelTab = id; showAll = false; renderModels(); enter($('modelList')); });
@@ -361,19 +361,19 @@ function renderModels() {
   if (modelTab === 'draw') body = [el('div', { className: 'list' }, pictures.engines.map(engineRow))];
   else if (modelTab === 'offline') body = offlineSection();
   else if (modelTab === 'fav') {
-    const row = (id) => { const f = id.startsWith('family/') && famOf(id.slice(7)); if (f) return familyRow(f, 0, 'best'); return el('div', { className: 'rankrow' }, el('button', { type: 'button', className: 'rank', onclick: () => chooseAndChat(id) }, signOf(id), el('span', { className: 'what' }, el('b', { textContent: nameOf(id) }), el('small', { textContent: id.startsWith('family/') ? 'Сейчас недоступна' : provName(split(id)[0]) }))), star(id, nameOf(id))); };
-    body = [fav.length ? el('div', { className: 'list fav' }, fav.map(row)) : el('div', { className: 'none' }, 'Нажмите звёздочку у любой модели, и она появится здесь', el('br'), btn('К списку моделей', () => { modelTab = 'best'; renderModels(); }))];
+    const row = (id) => { const f = id.startsWith('family/') && famOf(id.slice(7)); if (f) return familyRow(f, 0, 'best'); return el('div', { className: 'rankrow' }, el('button', { type: 'button', className: 'rank', onclick: () => chooseAndChat(id) }, signOf(id), el('span', { className: 'what' }, el('b', { textContent: nameOf(id) }), el('small', { textContent: id.startsWith('family/') ? tr('Сейчас недоступна') : provName(split(id)[0]) }))), star(id, nameOf(id))); };
+    body = [fav.length ? el('div', { className: 'list fav' }, fav.map(row)) : el('div', { className: 'none' }, tr('Нажмите звёздочку у любой модели, и она появится здесь'), el('br'), btn(tr('К списку моделей'), () => { modelTab = 'best'; renderModels(); }))];
   }
   else {
     const list = ranked(modelTab);
     const rest = modelTab === 'best' ? untested() : [];
     const shown = showAll ? list : list.slice(0, 8);
     body = [
-      el('button', { type: 'button', className: 'rank auto', onclick: () => chooseAndChat(autoId(modelTab)) }, ava('auto'), el('span', { className: 'what' }, el('b', { textContent: 'Авто' }), el('small', { textContent: `${t.auto}. Если занята, ответит следующая по списку` })), el('span', { className: 'btn main', textContent: 'Советуем' })),
-      list.length ? el('div', { className: 'list' }, shown.map((f, i) => familyRow(f, i, modelTab))) : el('div', { className: 'none' }, modelTab === 'fast' ? 'Скорость ещё не измерена. Задайте несколько вопросов, и список появится.' : 'Подключите хотя бы один сервис, и модели появятся здесь.', el('br'), btn('К подключениям', () => show('hub'))),
-      !showAll && list.length > 8 ? el('div', { className: 'end-row' }, btn(`Показать ещё ${list.length - 8}`, () => { showAll = true; renderModels(); })) : '',
-      list.length ? el('p', { className: 'src-note' }, 'Сила по независимым тестам Artificial Analysis и Design Arena, данные ', el('a', { href: 'https://openrouter.ai/rankings', target: '_blank', rel: 'noopener noreferrer', textContent: 'OpenRouter' }), '. Где общего балла нет, он рассчитан по смежным тестам.') : '',
-      rest.length ? [el('h2', { textContent: 'Новые, без тестов' }), el('p', { textContent: 'Независимых оценок ещё нет, поэтому «Авто» их почти не берёт. Выбрать можно любую.' }), el('div', { className: 'list' }, rest.map((f) => familyRow(f, 0, 'best')))] : '',
+      el('button', { type: 'button', className: 'rank auto', onclick: () => chooseAndChat(autoId(modelTab)) }, ava('auto'), el('span', { className: 'what' }, el('b', { textContent: tr('Авто') }), el('small', { textContent: tr`${t.auto}. Если занята, ответит следующая по списку` })), el('span', { className: 'btn main', textContent: tr('Советуем') })),
+      list.length ? el('div', { className: 'list' }, shown.map((f, i) => familyRow(f, i, modelTab))) : el('div', { className: 'none' }, modelTab === 'fast' ? tr('Скорость ещё не измерена. Задайте несколько вопросов, и список появится.') : tr('Подключите хотя бы один сервис, и модели появятся здесь.'), el('br'), btn(tr('К подключениям'), () => show('hub'))),
+      !showAll && list.length > 8 ? el('div', { className: 'end-row' }, btn(tr`Показать ещё ${list.length - 8}`, () => { showAll = true; renderModels(); })) : '',
+      list.length ? el('p', { className: 'src-note' }, tr('Сила по независимым тестам Artificial Analysis и Design Arena, данные '), el('a', { href: 'https://openrouter.ai/rankings', target: '_blank', rel: 'noopener noreferrer', textContent: 'OpenRouter' }), tr('. Где общего балла нет, он рассчитан по смежным тестам.')) : '',
+      rest.length ? [el('h2', { textContent: tr('Новые, без тестов') }), el('p', { textContent: tr('Независимых оценок ещё нет, поэтому «Авто» их почти не берёт. Выбрать можно любую.') }), el('div', { className: 'list' }, rest.map((f) => familyRow(f, 0, 'best')))] : '',
     ];
   }
   $('modelList').replaceChildren(...body.flat(2).filter(Boolean));
@@ -386,10 +386,10 @@ let mode = 'one';
 function setModel(m, quiet) { model = m; if (!quiet) { save('model', m); chat.modelChanged(m); } renderPicks(); }
 function renderPicks() {
   const e = pictures.engines.find((x) => x.id === engine);
-  $('pickOne').replaceChildren(...(chat.drawing ? [ava(e ? e.id : 'auto', true), el('span', { textContent: e ? e.name : 'Авто' })] : [signOf(model, true), el('span', { textContent: nameOf(model) })]), icon('down'));
-  $('pickOne').title = 'Выбрать модель';
-  $('chosen').replaceChildren(...compare.map((m) => el('button', { type: 'button', className: 'tag', title: 'Убрать', onclick: () => { compare = compare.filter((x) => x !== m); save('compare', compare); renderPicks(); } }, signOf(m, true), nameOf(m), icon('x'))),
-    compare.length < 4 ? el('button', { type: 'button', className: 'tag', onclick: (ev) => openPicker('many', ev.currentTarget) }, icon('plus'), 'Добавить модель') : '');
+  $('pickOne').replaceChildren(...(chat.drawing ? [ava(e ? e.id : 'auto', true), el('span', { textContent: e ? e.name : tr('Авто') })] : [signOf(model, true), el('span', { textContent: nameOf(model) })]), icon('down'));
+  $('pickOne').title = tr('Выбрать модель');
+  $('chosen').replaceChildren(...compare.map((m) => el('button', { type: 'button', className: 'tag', title: tr('Убрать'), onclick: () => { compare = compare.filter((x) => x !== m); save('compare', compare); renderPicks(); } }, signOf(m, true), nameOf(m), icon('x'))),
+    compare.length < 4 ? el('button', { type: 'button', className: 'tag', onclick: (ev) => openPicker('many', ev.currentTarget) }, icon('plus'), tr('Добавить модель')) : '');
 }
 function openPicker(m, anchor) {
   mode = m === 'one' && chat.drawing ? 'draw' : m;
@@ -412,8 +412,8 @@ function renderPicker() {
   const option = (sign, title, note, on, onclick, right, disabled = false) => el('button', { type: 'button', className: 'opt', onclick, disabled, ariaPressed: String(on) }, sign, el('span', { className: 'what' }, title, note && el('small', { textContent: note })), right, on && icon('check'));
   if (mode === 'draw') {
     const pick = (id) => { engine = id; save('engine', id); renderPicks(); $('picker').close(); };
-    out.push(option(ava('auto'), 'Авто', 'Первый, кто сможет нарисовать', engine === 'auto', () => pick('auto')));
-    for (const e of pictures.engines) out.push(option(ava(e.id), e.name, e.ready ? `${e.where}. ${e.note}` : `${e.where}. Не подключено`, engine === e.id, () => pick(e.id), '', !e.ready));
+    out.push(option(ava('auto'), tr('Авто'), tr('Первый, кто сможет нарисовать'), engine === 'auto', () => pick('auto')));
+    for (const e of pictures.engines) out.push(option(ava(e.id), e.name, e.ready ? `${e.where}. ${e.note}` : tr`${e.where}. Не подключено`, engine === e.id, () => pick(e.id), '', !e.ready));
     return $('pickList').replaceChildren(...out);
   }
   if (!q) { if ($('pickTabs').querySelector('.seg')?.dataset.active !== task) swapTabs($('pickTabs'), PICK_TABS, task, (id) => { task = id; save('task', id); renderPicker(); $('pickList').scrollTop = 0; enter($('pickList')); }); }
@@ -425,26 +425,26 @@ function renderPicker() {
     $('picker').close();
   };
   const starred = (id, name, o) => el('div', { className: 'optrow' }, o, star(id, name));
-  const row = (f, t) => { const n = t === 'code' ? f.codeLevel : f.level; const id = `family/${f.key}`; return starred(id, famName(f), option(famAva(f.key), famName(f), f.busy ? 'Сейчас занята' : n ? (USES[t] || USES.best)[n] : [speedText(f.ms), f.sees && 'понимает фото'].filter(Boolean).join(', ').replace(/^./, (x) => x.toUpperCase()), isOn(id), () => pick(id), n ? bars(n, 'Сила') : '')); };
-  const any = (id) => { const f = id.startsWith('family/') && famOf(id.slice(7)); return f ? row(f, 'best') : starred(id, nameOf(id), option(signOf(id), nameOf(id), id.startsWith('family/') ? 'Сейчас недоступна' : provName(split(id)[0]), isOn(id), () => pick(id))); };
+  const row = (f, t) => { const n = t === 'code' ? f.codeLevel : f.level; const id = `family/${f.key}`; return starred(id, famName(f), option(famAva(f.key), famName(f), f.busy ? tr('Сейчас занята') : n ? (USES[t] || USES.best)[n] : [speedText(f.ms), f.sees && tr('понимает фото')].filter(Boolean).join(', ').replace(/^./, (x) => x.toUpperCase()), isOn(id), () => pick(id), n ? bars(n, tr('Сила')) : '')); };
+  const any = (id) => { const f = id.startsWith('family/') && famOf(id.slice(7)); return f ? row(f, 'best') : starred(id, nameOf(id), option(signOf(id), nameOf(id), id.startsWith('family/') ? tr('Сейчас недоступна') : provName(split(id)[0]), isOn(id), () => pick(id))); };
   if (q) out.push(...families.filter((f) => `${famName(f)} ${f.key}`.toLowerCase().includes(q)).slice(0, 30).map((f) => row(f, 'best')));
   else {
     const t = task === 'fresh' ? 'best' : task;
-    if (mode === 'one') out.push(option(ava('auto'), 'Авто', TASKS[t].auto, isOn(autoId(t)), () => pick(autoId(t))));
-    if (fav.length) out.push(el('h3', { textContent: 'Избранное' }), ...fav.map(any));
+    if (mode === 'one') out.push(option(ava('auto'), tr('Авто'), TASKS[t].auto, isOn(autoId(t)), () => pick(autoId(t))));
+    if (fav.length) out.push(el('h3', { textContent: tr('Избранное') }), ...fav.map(any));
     const best = task === 'fresh' ? [] : ranked(task).filter((f) => !isFav(`family/${f.key}`)); const fresh = task !== 'fresh' ? [] : untested().filter((f) => !isFav(`family/${f.key}`));
-    if (best.length) out.push(el('h3', { textContent: task === 'fast' ? 'По скорости' : 'По силе' }), ...best.map((f) => row(f, task)));
-    if (fresh.length) out.push(el('h3', { textContent: 'Без независимых тестов' }), ...fresh.map((f) => row(f, 'best')));
+    if (best.length) out.push(el('h3', { textContent: task === 'fast' ? tr('По скорости') : tr('По силе') }), ...best.map((f) => row(f, task)));
+    if (fresh.length) out.push(el('h3', { textContent: tr('Без независимых тестов') }), ...fresh.map((f) => row(f, 'best')));
     const local = families.filter((f) => f.local);
-    out.push(el('h3', { textContent: 'Без интернета' }), ...local.map((f) => row(f, 'best')));
-    if (!local.length) out.push(el('button', { type: 'button', className: 'opt', onclick: () => { $('picker').close(); hubTab = 'offline'; show('hub'); } }, ava('local'), el('span', { className: 'what' }, 'Установить модель без лимитов', el('small', { textContent: 'Работает на вашем компьютере' }))));
+    out.push(el('h3', { textContent: tr('Без интернета') }), ...local.map((f) => row(f, 'best')));
+    if (!local.length) out.push(el('button', { type: 'button', className: 'opt', onclick: () => { $('picker').close(); hubTab = 'offline'; show('hub'); } }, ava('local'), el('span', { className: 'what' }, tr('Установить модель без лимитов'), el('small', { textContent: tr('Работает на вашем компьютере') }))));
   }
   for (const p of providers.filter((x) => x.kind === 'own' && x.ready && !x.error)) {
     const list = p.models.filter((m) => !q || `${p.name} ${m}`.toLowerCase().includes(q)).slice(0, q ? 20 : 5);
-    if (list.length) out.push(el('h3', { textContent: `${p.name}, платно` }), ...list.map((m) => starred(`${p.id}/${m}`, pretty(m), option(ava(p.id), pretty(m), '', isOn(`${p.id}/${m}`), () => pick(`${p.id}/${m}`)))));
+    if (list.length) out.push(el('h3', { textContent: tr`${p.name}, платно` }), ...list.map((m) => starred(`${p.id}/${m}`, pretty(m), option(ava(p.id), pretty(m), '', isOn(`${p.id}/${m}`), () => pick(`${p.id}/${m}`)))));
   }
-  if (q && !out.length) out.push(el('p', { textContent: 'Ничего не нашлось' }));
-  if (!q) out.push(el('button', { type: 'button', className: 'opt all', onclick: () => { $('picker').close(); modelTab = task === 'fresh' ? 'best' : task; show('models'); } }, icon('rank'), el('span', { className: 'what', textContent: 'Все модели и их сила' })));
+  if (q && !out.length) out.push(el('p', { textContent: tr('Ничего не нашлось') }));
+  if (!q) out.push(el('button', { type: 'button', className: 'opt all', onclick: () => { $('picker').close(); modelTab = task === 'fresh' ? 'best' : task; show('models'); } }, icon('rank'), el('span', { className: 'what', textContent: tr('Все модели и их сила') })));
   $('pickList').replaceChildren(...out.filter(Boolean));
 }
 $('pickOne').onclick = (e) => openPicker('one', e.currentTarget);
@@ -456,7 +456,7 @@ let cmpBusy = null;
 let results = [];
 function paintCol(r) {
   const open = r.node.querySelector('.think')?.open;
-  r.node.replaceChildren(el('header', {}, signOf(r.model), el('span', {}, nameOf(r.model), el('small', {}, r.msg.live ? el('span', { className: 'shine', textContent: 'Отвечает' }) : [r.msg.via && provName(split(r.msg.via)[0]), seconds(r.msg.ms)].filter(Boolean).join(', ')))), answerBody(r.msg));
+  r.node.replaceChildren(el('header', {}, signOf(r.model), el('span', {}, nameOf(r.model), el('small', {}, r.msg.live ? el('span', { className: 'shine', textContent: tr('Отвечает') }) : [r.msg.via && provName(split(r.msg.via)[0]), seconds(r.msg.ms)].filter(Boolean).join(', ')))), answerBody(r.msg));
   if (open) r.node.querySelector('.think').open = true;
 }
 $('cmpForm').onsubmit = async (e) => {
@@ -464,7 +464,7 @@ $('cmpForm').onsubmit = async (e) => {
   if (cmpBusy) return cmpBusy.abort();
   const text = $('cmpInput').value.trim();
   if (!text) return $('cmpInput').focus();
-  if (compare.length < 2) return toast('Добавьте хотя бы две модели');
+  if (compare.length < 2) return toast(tr('Добавьте хотя бы две модели'));
   cmpBusy = new AbortController();
   setSend($('cmpSend'), true);
   morph(() => $('view-compare').classList.remove('home'));
@@ -483,38 +483,38 @@ function renderGallery() {
   const sig = JSON.stringify([pictures.items, pictures.videos]);
   if (sig === gallerySig) return; // иначе фоновое обновление оборвёт просмотр видео
   gallerySig = sig;
-  $('gallery').replaceChildren(el('h1', { textContent: 'Картинки и видео' }), el('p', { textContent: 'Всё, что вы создали. Файлы лежат на этом компьютере.' }),
+  $('gallery').replaceChildren(el('h1', { textContent: tr('Картинки и видео') }), el('p', { textContent: tr('Всё, что вы создали. Файлы лежат на этом компьютере.') }),
     pictures.videos?.length ? el('div', { className: 'shots films' }, pictures.videos.map((x) => el('figure', { className: 'shot' }, chat.film(x),
-      el('div', { className: 'over' }, iconBtn('trash', 'Удалить', () => confirmBox('Удалить видео?', 'Файл удалится с компьютера навсегда.', 'Удалить', async () => { await api(`/api/videos/${x.id}`, 'DELETE'); await refresh(); })))))) : '',
+      el('div', { className: 'over' }, iconBtn('trash', tr('Удалить'), () => confirmBox(tr('Удалить видео?'), tr('Файл удалится с компьютера навсегда.'), tr('Удалить'), async () => { await api(`/api/videos/${x.id}`, 'DELETE'); await refresh(); })))))) : '',
     pictures.items.length ? el('div', { className: 'shots' }, pictures.items.map((x) => el('figure', { className: 'shot' },
       el('img', { src: `/images/${x.file}`, alt: x.prompt, title: x.prompt, loading: 'lazy', onclick: () => zoom(`/images/${x.file}`, x.prompt) }),
-      el('div', { className: 'over' }, el('a', { className: 'icon', href: `/images/${x.file}`, download: x.file, ariaLabel: 'Скачать' }, icon('save')),
-        iconBtn('trash', 'Удалить', () => confirmBox('Удалить картинку?', 'Файл удалится с компьютера навсегда.', 'Удалить', async () => { await api(`/api/images/${x.id}`, 'DELETE'); await refresh(); }))))))
-      : pictures.videos?.length ? '' : el('div', { className: 'none' }, 'Здесь появятся ваши картинки и видео', el('br'), btn('Нарисовать первую', () => { chat.open(null); chat.draw(true); })));
+      el('div', { className: 'over' }, el('a', { className: 'icon', href: `/images/${x.file}`, download: x.file, ariaLabel: tr('Скачать') }, icon('save')),
+        iconBtn('trash', tr('Удалить'), () => confirmBox(tr('Удалить картинку?'), tr('Файл удалится с компьютера навсегда.'), tr('Удалить'), async () => { await api(`/api/images/${x.id}`, 'DELETE'); await refresh(); }))))))
+      : pictures.videos?.length ? '' : el('div', { className: 'none' }, tr('Здесь появятся ваши картинки и видео'), el('br'), btn(tr('Нарисовать первую'), () => { chat.open(null); chat.draw(true); })));
 }
 
 // ---------- подключения ----------
 const RECOMMENDED = ['google', 'groq', 'openrouter'];
 function connectBox(p) {
-  const note = el('p', { textContent: 'Ключ сохранится только на этом компьютере.' });
+  const note = el('p', { textContent: tr('Ключ сохранится только на этом компьютере.') });
   const field = (name, placeholder, type = 'text') => el('input', { name, placeholder, type, ariaLabel: placeholder, autocomplete: 'off', spellcheck: false });
-  const ok = el('button', { type: 'submit', className: 'btn main', textContent: 'Подключить' });
-  const form = el('form', {}, p.needsBase && field('base', 'Адрес, например http://127.0.0.1:8080/v1'), p.needsAccount && field('account', 'Account ID'), field('key', p.needsBase ? 'Ключ, если нужен' : 'Вставьте ключ', 'password'), note,
-    el('div', { className: 'end' }, (p.keyHint || p.base) && btn('Отключить', () => tryDo(async () => { await api(`/api/keys/${p.id}`, 'DELETE'); closeBox(); toast(`${p.name}: ключ удалён`); await refresh(); }), 'danger'), btn('Отмена', closeBox), ok));
+  const ok = el('button', { type: 'submit', className: 'btn main', textContent: tr('Подключить') });
+  const form = el('form', {}, p.needsBase && field('base', tr('Адрес, например http://127.0.0.1:8080/v1')), p.needsAccount && field('account', 'Account ID'), field('key', p.needsBase ? tr('Ключ, если нужен') : tr('Вставьте ключ'), 'password'), note,
+    el('div', { className: 'end' }, (p.keyHint || p.base) && btn(tr('Отключить'), () => tryDo(async () => { await api(`/api/keys/${p.id}`, 'DELETE'); closeBox(); toast(tr`${p.name}: ключ удалён`); await refresh(); }), 'danger'), btn(tr('Отмена'), closeBox), ok));
   if (p.needsBase) form.elements.base.value = p.base || '';
   form.onsubmit = async (e) => {
     e.preventDefault();
     ok.disabled = true;
     note.className = '';
-    note.textContent = 'Проверяем…';
+    note.textContent = tr('Проверяем…');
     try {
       const r = await api(`/api/keys/${p.id}`, 'PUT', Object.fromEntries(new FormData(form)));
       closeBox();
-      toast(r.closed ? `${p.name}: ключ сохранён, но сервис не пускает из вашей страны. Откройте вкладку «Доступ»` : r.checked ? `${p.name} подключён` : `${p.name}: ключ сохранён, проверится при первом вопросе`);
+      toast(r.closed ? tr`${p.name}: ключ сохранён, но сервис не пускает из вашей страны. Откройте вкладку «Доступ»` : r.checked ? tr`${p.name} подключён` : tr`${p.name}: ключ сохранён, проверится при первом вопросе`);
       await refresh();
     } catch (err) { note.className = 'bad'; note.textContent = err.message; ok.disabled = false; }
   };
-  openBox('', el('h2', {}, ava(p.id), p.name), el('p', {}, p.keyUrl ? ['Создайте ключ на ', el('a', { href: p.keyUrl, target: '_blank', rel: 'noopener noreferrer', textContent: new URL(p.keyUrl).host }), ' и вставьте его сюда.'] : p.limit), form);
+  openBox('', el('h2', {}, ava(p.id), p.name), el('p', {}, p.keyUrl ? [tr('Создайте ключ на '), el('a', { href: p.keyUrl, target: '_blank', rel: 'noopener noreferrer', textContent: new URL(p.keyUrl).host }), tr(' и вставьте его сюда.')] : p.limit), form);
   form.querySelector('input').focus();
 }
 function sourceRow(p) {
@@ -523,24 +523,24 @@ function sourceRow(p) {
   const wait = p.pause ? Math.max(1, Math.ceil((p.pause.until - Date.now()) / 60_000)) : 0;
   let bar = '';
   if (p.ready && left !== null) { bar = el('div', { className: 'left' }, el('i')); bar.firstChild.style.width = `${(left / q.limit) * 100}%`; }
-  const mark = wait ? el('span', { className: 'on-mark wait', title: p.pause.reason, textContent: wait < 60 ? `Пауза ${wait} мин` : `Пауза ${Math.ceil(wait / 60)} ч` }) : el('span', { className: 'on-mark', textContent: 'Работает' });
+  const mark = wait ? el('span', { className: 'on-mark wait', title: p.pause.reason, textContent: wait < 60 ? tr`Пауза ${wait} мин` : tr`Пауза ${Math.ceil(wait / 60)} ч` }) : el('span', { className: 'on-mark', textContent: tr('Работает') });
   return el('div', { className: 'item' }, ava(p.id), el('div', { className: 'what' }, el('b', { textContent: p.name }),
-    el('small', { textContent: p.ready && left !== null ? `Осталось ${left} из ${q.limit} ${q.per === 'month' ? 'в этом месяце' : 'на сегодня'}` : p.limit }),
-    p.trains && el('small', { textContent: 'Может учиться на ваших сообщениях' }), p.error && !p.closed && el('small', { className: 'bad', textContent: p.error }), p.closed && el('small', { className: 'slow', textContent: 'Не пускает из вашей страны или сети. «Авто» обходит его стороной' }), p.viaProxy && !p.closed && el('small', { textContent: 'Открывается через ваш прокси' }), bar),
-  p.closed ? btn('Открыть доступ', () => { hubTab = 'net'; renderHub(); enter($('hubBody')); }) : p.ready && !p.error && mark, !p.noKey && (p.keyHint || p.base ? iconBtn('gear', `Настроить ${p.name}`, () => connectBox(p)) : p.keyless ? '' : btn('Подключить', () => connectBox(p), RECOMMENDED.includes(p.id) ? 'main' : '')));
+    el('small', { textContent: p.ready && left !== null ? tr`Осталось ${left} из ${q.limit} ${q.per === 'month' ? tr('в этом месяце') : tr('на сегодня')}` : p.limit }),
+    p.trains && el('small', { textContent: tr('Может учиться на ваших сообщениях') }), p.error && !p.closed && el('small', { className: 'bad', textContent: p.error }), p.closed && el('small', { className: 'slow', textContent: tr('Не пускает из вашей страны или сети. «Авто» обходит его стороной') }), p.viaProxy && !p.closed && el('small', { textContent: tr('Открывается через ваш прокси') }), bar),
+  p.closed ? btn(tr('Открыть доступ'), () => { hubTab = 'net'; renderHub(); enter($('hubBody')); }) : p.ready && !p.error && mark, !p.noKey && (p.keyHint || p.base ? iconBtn('gear', tr`Настроить ${p.name}`, () => connectBox(p)) : p.keyless ? '' : btn(tr('Подключить'), () => connectBox(p), RECOMMENDED.includes(p.id) ? 'main' : '')));
 }
 const engineRow = (e) => el('div', { className: 'item' }, ava(e.id), el('div', { className: 'what' }, el('b', { textContent: e.name }), el('small', { textContent: `${e.where}. ${e.note}` })),
-  e.ready ? el('span', { className: 'on-mark', textContent: 'Работает' }) : e.id === 'cloudflare' ? btn('Подключить', () => connectBox(providers.find((p) => p.id === 'cloudflare'))) : btn('Установить', () => { hubTab = 'offline'; show('hub'); }));
-const gbText = (gb) => `${String(gb).replace('.', ',')} ГБ`;
-const FIT = { fast: ['good', 'Подойдёт, отвечает быстро'], slow: ['good', 'Подойдёт, отвечает спокойно'], tight: ['slow', 'Впритык: закройте остальные программы, иначе компьютер будет тормозить'], no: ['bad', 'Не хватит памяти'] };
+  e.ready ? el('span', { className: 'on-mark', textContent: tr('Работает') }) : e.id === 'cloudflare' ? btn(tr('Подключить'), () => connectBox(providers.find((p) => p.id === 'cloudflare'))) : btn(tr('Установить'), () => { hubTab = 'offline'; show('hub'); }));
+const gbText = (gb) => tr`${LANG === 'en' ? gb : String(gb).replace('.', ',')} ГБ`;
+const FIT = { fast: ['good', tr('Подойдёт, отвечает быстро')], slow: ['good', tr('Подойдёт, отвечает спокойно')], tight: ['slow', tr('Впритык: закройте остальные программы, иначе компьютер будет тормозить')], no: ['bad', tr('Не хватит памяти')] };
 const bar = (percent) => { const b = el('div', { className: 'left load' }, el('i')); b.firstChild.style.width = `${percent}%`; return b; };
-const pullIt = (c) => { const go = () => tryDo(async () => { await api('/api/offline', 'POST', { model: c.id }); await refresh(); }); if (['tight', 'no'].includes(c.fit)) confirmBox(`Скачать ${c.title}?`, `Ей нужно около ${gbText(c.gb + 2)} свободной памяти, а у вас всего ${offline.hardware.ram} ГБ на всё. ${c.fit === 'no' ? 'Скорее всего, она не запустится.' : 'Она может работать очень медленно.'} Займёт на диске ${gbText(c.gb)}.`, 'Скачать', go, 'main'); else go(); };
+const pullIt = (c) => { const go = () => tryDo(async () => { await api('/api/offline', 'POST', { model: c.id }); await refresh(); }); if (['tight', 'no'].includes(c.fit)) confirmBox(tr`Скачать ${c.title}?`, tr`Ей нужно около ${gbText(c.gb + 2)} свободной памяти, а у вас всего ${offline.hardware.ram} ГБ на всё. ${c.fit === 'no' ? tr('Скорее всего, она не запустится.') : tr('Она может работать очень медленно.')} Займёт на диске ${gbText(c.gb)}.`, tr('Скачать'), go, 'main'); else go(); };
 const dropIt = (id) => tryDo(async () => { await api('/api/offline', 'DELETE', { model: id }); await refresh(); });
 function modelState(c) {
   const job = offline.pulls[c.id];
-  if (c.has) return [btn('Спросить', () => chooseAndChat(`ollama/${c.id}`), 'main'), iconBtn('trash', `Удалить ${c.title}`, () => confirmBox(`Удалить ${c.title}?`, 'Чтобы вернуть модель, придётся скачать её заново.', 'Удалить', () => dropIt(c.id)))];
-  if (job && !job.error) return iconBtn('x', 'Остановить загрузку', () => dropIt(c.id));
-  return btn(`Установить`, () => pullIt(c), c.lead ? 'main' : '');
+  if (c.has) return [btn(tr('Спросить'), () => chooseAndChat(`ollama/${c.id}`), 'main'), iconBtn('trash', tr`Удалить ${c.title}`, () => confirmBox(tr`Удалить ${c.title}?`, tr('Чтобы вернуть модель, придётся скачать её заново.'), tr('Удалить'), () => dropIt(c.id)))];
+  if (job && !job.error) return iconBtn('x', tr('Остановить загрузку'), () => dropIt(c.id));
+  return btn(tr('Установить'), () => pullIt(c), c.lead ? 'main' : '');
 }
 function modelRow(c) {
   const job = offline.pulls[c.id];
@@ -553,41 +553,41 @@ function offlineSection() {
   const out = [];
   const lead = catalog.find((c) => c.id === best);
   const gpt = catalog.find((c) => c.id === 'gpt-oss:20b');
-  out.push(el('p', { className: 'src-note first', textContent: `Работают без интернета и лимитов, переписка не покидает компьютер. Нажмите «Установить», остальное программа сделает сама.${hardware.ram ? ` У вас ${hardware.ram} ГБ памяти${hardware.gpu ? ` и ${hardware.gpu}, ${hardware.vram} ГБ` : ''}.` : ''}` }));
-  if (lead) out.push(el('div', { className: 'list' }, modelRow({ ...lead, lead: 'Советуем вам' }), gpt && modelRow({ ...gpt, lead: 'От создателей ChatGPT' })));
-  if (gpt && !gpt.has && ['tight', 'no'].includes(gpt.fit) && families.some((f) => f.key === 'gpt-oss-120b')) out.push(el('p', { className: 'src-note' }, 'Старшая сестра этой модели, GPT OSS 120B, у вас уже есть онлайн и отвечает почти мгновенно. ', el('button', { type: 'button', className: 'link', textContent: 'Спросить её', onclick: () => chooseAndChat('family/gpt-oss-120b') })));
+  out.push(el('p', { className: 'src-note first', textContent: `${tr('Работают без интернета и лимитов, переписка не покидает компьютер. Нажмите «Установить», остальное программа сделает сама.')}${hardware.ram ? tr` У вас ${hardware.ram} ГБ памяти${hardware.gpu ? tr` и ${hardware.gpu}, ${hardware.vram} ГБ` : ''}.` : ''}` }));
+  if (lead) out.push(el('div', { className: 'list' }, modelRow({ ...lead, lead: tr('Советуем вам') }), gpt && modelRow({ ...gpt, lead: tr('От создателей ChatGPT') })));
+  if (gpt && !gpt.has && ['tight', 'no'].includes(gpt.fit) && families.some((f) => f.key === 'gpt-oss-120b')) out.push(el('p', { className: 'src-note' }, tr('Старшая сестра этой модели, GPT OSS 120B, у вас уже есть онлайн и отвечает почти мгновенно. '), el('button', { type: 'button', className: 'link', textContent: tr('Спросить её'), onclick: () => chooseAndChat('family/gpt-oss-120b') })));
   const known = catalog.map((c) => c.id);
   const extra = [...models.filter((m) => !known.includes(m.id)).map((m) => ({ ...m, title: pretty(m.id), note: '', has: true })), ...Object.keys(pulls).filter((k) => !known.includes(k) && !models.some((m) => m.id === k)).map((id) => ({ id, title: pretty(id), note: '' }))];
-  out.push(el('h2', { textContent: 'Другие модели' }), el('p', { textContent: 'От лёгких к тяжёлым: чем ниже, тем умнее и требовательнее.' }), el('div', { className: 'list' }, [...extra, ...catalog.filter((c) => c !== lead && c !== gpt)].map(modelRow)));
-  const input = el('input', { placeholder: 'Другая модель с ollama.com, например gemma4:31b', ariaLabel: 'Имя модели', id: 'pullName' });
-  out.push(el('form', { className: 'more', onsubmit: (e) => { e.preventDefault(); if (input.value.trim()) tryDo(async () => { await api('/api/offline', 'POST', { model: input.value.trim() }); input.value = ''; input.blur(); await refresh(); }); } }, input, el('button', { type: 'submit', className: 'btn', textContent: 'Установить' })));
+  out.push(el('h2', { textContent: tr('Другие модели') }), el('p', { textContent: tr('От лёгких к тяжёлым: чем ниже, тем умнее и требовательнее.') }), el('div', { className: 'list' }, [...extra, ...catalog.filter((c) => c !== lead && c !== gpt)].map(modelRow)));
+  const input = el('input', { placeholder: tr('Другая модель с ollama.com, например gemma4:31b'), ariaLabel: tr('Имя модели'), id: 'pullName' });
+  out.push(el('form', { className: 'more', onsubmit: (e) => { e.preventDefault(); if (input.value.trim()) tryDo(async () => { await api('/api/offline', 'POST', { model: input.value.trim() }); input.value = ''; input.blur(); await refresh(); }); } }, input, el('button', { type: 'submit', className: 'btn', textContent: tr('Установить') })));
   const act = (id, action) => tryDo(async () => { await api('/api/packs', 'POST', { id, action }); await refresh(); });
-  out.push(el('h2', { textContent: 'Рисование и диктовка' }), el('p', { textContent: 'Тоже без интернета. Рисует FLUX.2, он же меняет ваши фото по описанию.' }), el('div', { className: 'list' }, packs.filter((p) => p.id !== 'text' || p.ready).map((p) => el('div', { className: 'item' }, ava('local'), el('div', { className: 'what' }, el('b', { textContent: p.id === 'text' ? 'Движок для чата' : p.title }), el('small', { textContent: p.id === 'text' ? 'Нужен всем моделям выше' : `${p.note}, ${gbText(p.gb)}` }),
+  out.push(el('h2', { textContent: tr('Рисование и диктовка') }), el('p', { textContent: tr('Тоже без интернета. Рисует FLUX.2, он же меняет ваши фото по описанию.') }), el('div', { className: 'list' }, packs.filter((p) => p.id !== 'text' || p.ready).map((p) => el('div', { className: 'item' }, ava('local'), el('div', { className: 'what' }, el('b', { textContent: p.id === 'text' ? tr('Движок для чата') : p.title }), el('small', { textContent: p.id === 'text' ? tr('Нужен всем моделям выше') : `${p.note}, ${gbText(p.gb)}` }),
     !p.ready && (p.working || p.percent > 0) && bar(p.percent), p.working && el('small', { textContent: `${p.stage}, ${p.percent}%` }), p.error && el('small', { className: 'bad', textContent: p.error })),
-  p.ready ? [el('span', { className: 'on-mark', textContent: 'Установлено' }), iconBtn('trash', `Удалить: ${p.title}`, () => confirmBox(`Удалить «${p.title}»?`, 'Место на диске освободится. Чтобы вернуть, придётся скачать заново.', 'Удалить', () => act(p.id, 'remove')))]
-    : p.working ? btn('Пауза', () => act(p.id, 'pause'))
-      : [p.percent > 0 && iconBtn('trash', 'Удалить скачанное', () => act(p.id, 'remove')), btn(p.percent > 0 ? `Продолжить с ${p.percent}%` : 'Установить', () => act(p.id, 'start'))]))));
-  out.push(el('h2', { textContent: 'Где хранить' }), el('p', { textContent: 'Модели занимают много места. Можно выбрать другой диск или папку, где они уже скачаны.' }), el('div', { className: 'list' }, el('div', { className: 'item' }, ava('local'), el('div', { className: 'what' }, el('small', { textContent: place })), btn('Изменить', () => tryDo(async () => { const dir = await chat.pickFolder(); if (!dir) return; await api('/api/offline/place', 'POST', { dir }); toast('Папка выбрана'); await refresh(); })))));
+  p.ready ? [el('span', { className: 'on-mark', textContent: tr('Установлено') }), iconBtn('trash', tr`Удалить: ${p.title}`, () => confirmBox(tr`Удалить «${p.title}»?`, tr('Место на диске освободится. Чтобы вернуть, придётся скачать заново.'), tr('Удалить'), () => act(p.id, 'remove')))]
+    : p.working ? btn(tr('Пауза'), () => act(p.id, 'pause'))
+      : [p.percent > 0 && iconBtn('trash', tr('Удалить скачанное'), () => act(p.id, 'remove')), btn(p.percent > 0 ? tr`Продолжить с ${p.percent}%` : tr('Установить'), () => act(p.id, 'start'))]))));
+  out.push(el('h2', { textContent: tr('Где хранить') }), el('p', { textContent: tr('Модели занимают много места. Можно выбрать другой диск или папку, где они уже скачаны.') }), el('div', { className: 'list' }, el('div', { className: 'item' }, ava('local'), el('div', { className: 'what' }, el('small', { textContent: place })), btn(tr('Изменить'), () => tryDo(async () => { const dir = await chat.pickFolder(); if (!dir) return; await api('/api/offline/place', 'POST', { dir }); toast(tr('Папка выбрана')); await refresh(); })))));
   return out;
 }
 let hubTab = 'services';
-const HUB_TABS = { services: { title: 'Сервисы', icon: 'plug' }, offline: { title: 'Без интернета', icon: 'offline' }, net: { title: 'Доступ', icon: 'globe' }, phone: { title: 'Телефон', icon: 'phone' }, memory: { title: 'Память', icon: 'mark' }, about: { title: 'Программа', icon: 'gear' } };
+const HUB_TABS = { services: { title: tr('Сервисы'), icon: 'plug' }, offline: { title: tr('Без интернета'), icon: 'offline' }, net: { title: tr('Доступ'), icon: 'globe' }, phone: { title: tr('Телефон'), icon: 'phone' }, memory: { title: tr('Память'), icon: 'mark' }, about: { title: tr('Программа'), icon: 'gear' } };
 function renderHub() {
   if (['pullName', 'memoryName'].includes(document.activeElement?.id) && $('hub').firstChild) return;
   const page = $('hub');
-  if (!page.firstChild) page.append(el('h1', { textContent: 'Настройки' }), el('div', { id: 'hubTabs' }), el('div', { id: 'hubBody' }));
+  if (!page.firstChild) page.append(el('h1', { textContent: tr('Настройки') }), el('div', { id: 'hubTabs' }), el('div', { id: 'hubBody' }));
   if ($('hubTabs').querySelector('.seg')?.dataset.active !== hubTab) swapTabs($('hubTabs'), HUB_TABS, hubTab, (id) => { hubTab = id; renderHub(); enter($('hubBody')); });
   const rank = (p) => (p.ready ? 0 : RECOMMENDED.includes(p.id) ? 1 : 2);
   const group = (kinds) => el('div', { className: 'list' }, providers.filter((p) => kinds.includes(p.kind) && (p.kind !== 'local' || (p.id === 'lmstudio' && p.ready))).sort((a, b) => rank(a) - rank(b)).map(sourceRow));
   const body = {
-    services: () => [el('p', { className: 'src-note first', textContent: 'Отсюда приходят онлайн-модели. Чем больше бесплатных подключено, тем реже кончаются лимиты. Начните с Gemini, Groq, OpenRouter и Agnes AI.' }), group(['free', 'local']),
-      el('h2', { textContent: 'Платные' }), el('p', { textContent: '«Авто» их не использует. Деньги тратятся, только если вы сами выберете такую модель.' }), group(['own']),
-      el('h2', { textContent: 'Перенос ключей' }), el('p', { textContent: 'Если ключи уже добавлены в другой копии Rafferty AI, выберите её файл data/keys.json.' }), btn('Выбрать файл с ключами', importKeys)],
+    services: () => [el('p', { className: 'src-note first', textContent: tr('Отсюда приходят онлайн-модели. Чем больше бесплатных подключено, тем реже кончаются лимиты. Начните с Gemini, Groq, OpenRouter и Agnes AI.') }), group(['free', 'local']),
+      el('h2', { textContent: tr('Платные') }), el('p', { textContent: tr('«Авто» их не использует. Деньги тратятся, только если вы сами выберете такую модель.') }), group(['own']),
+      el('h2', { textContent: tr('Перенос ключей') }), el('p', { textContent: tr('Если ключи уже добавлены в другой копии Rafferty AI, выберите её файл data/keys.json.') }), btn(tr('Выбрать файл с ключами'), importKeys)],
     offline: offlineSection,
-    memory: () => [el('p', { className: 'src-note first', textContent: 'Это Rafferty AI помнит во всех новых чатах. Скажите в чате «запомни…» или добавьте здесь.' }), el('div', { id: 'memory' })],
+    memory: () => [el('p', { className: 'src-note first', textContent: tr('Это Rafferty AI помнит во всех новых чатах. Скажите в чате «запомни…» или добавьте здесь.') }), el('div', { id: 'memory' })],
     phone: () => [el('div', { id: 'phoneBox' })],
     net: () => [el('div', { id: 'netBox' })],
-    about: () => [window.desktop && el('div', { className: 'list', id: 'about' }), window.desktop && el('h2', { textContent: 'Работа в фоне' }), window.desktop && el('div', { className: 'list', id: 'appBox' }), el('h2', { textContent: 'Для других программ' }), el('p', {}, 'Подходят все, кто умеет работать с OpenAI API. Адрес ', el('b', { textContent: `${location.origin}/v1` }), ', модель ', el('b', { textContent: 'auto' }), ', ключ любой.')],
+    about: () => [el('div', { className: 'list' }, el('div', { className: 'item' }, el('span', { className: 'badge-icon' }, icon('globe')), el('div', { className: 'what' }, el('b', { textContent: tr('Язык') }), el('small', { textContent: LANG === 'en' ? 'Язык программы' : 'Language' })), tabs({ ru: { title: 'Русский' }, en: { title: 'English' } }, LANG, setLang))), window.desktop && el('div', { className: 'list', id: 'about' }), window.desktop && el('h2', { textContent: tr('Работа в фоне') }), window.desktop && el('div', { className: 'list', id: 'appBox' }), el('h2', { textContent: tr('Для других программ') }), el('p', {}, tr('Подходят все, кто умеет работать с OpenAI API. Адрес '), el('b', { textContent: `${location.origin}/v1` }), tr(', модель '), el('b', { textContent: 'auto' }), tr(', ключ любой.'))],
   }[hubTab]();
   if ((hubTab === 'phone' && $('phoneBox')) || (hubTab === 'net' && $('netBox'))) return;
   $('hubBody').replaceChildren(...body.flat().filter(Boolean));
@@ -597,17 +597,18 @@ function renderHub() {
   if (hubTab === 'about') renderAbout();
   if (hubTab === 'memory') renderMemory();
 }
+const setLang = (l) => l !== LANG && tryDo(async () => { await api('/api/lang', 'POST', { lang: l }); save('reopen', 'about'); location.reload(); });
 async function renderMemory() {
   const box = $('memory');
   if (!box) return;
   const list = await api('/api/memory').catch(() => []);
-  const input = el('input', { placeholder: 'Например: отвечай коротко', ariaLabel: 'Что запомнить', maxLength: 300, id: 'memoryName' });
-  box.replaceChildren(list.length ? el('div', { className: 'list' }, list.map((m) => el('div', { className: 'item' }, el('div', { className: 'what' }, m.text, m.projectName && el('small', { textContent: `Только в проекте «${m.projectName}»` })), iconBtn('trash', 'Забыть', () => tryDo(async () => { await api('/api/memory', 'DELETE', { id: m.id }); renderMemory(); }))))) : '',
-    el('form', { className: 'more', onsubmit: (e) => { e.preventDefault(); if (input.value.trim()) tryDo(async () => { await api('/api/memory', 'POST', { text: input.value }); renderMemory(); }); } }, input, el('button', { type: 'submit', className: 'btn', textContent: 'Запомнить' })));
+  const input = el('input', { placeholder: tr('Например: отвечай коротко'), ariaLabel: tr('Что запомнить'), maxLength: 300, id: 'memoryName' });
+  box.replaceChildren(list.length ? el('div', { className: 'list' }, list.map((m) => el('div', { className: 'item' }, el('div', { className: 'what' }, m.text, m.projectName && el('small', { textContent: tr`Только в проекте «${m.projectName}»` })), iconBtn('trash', tr('Забыть'), () => tryDo(async () => { await api('/api/memory', 'DELETE', { id: m.id }); renderMemory(); }))))) : '',
+    el('form', { className: 'more', onsubmit: (e) => { e.preventDefault(); if (input.value.trim()) tryDo(async () => { await api('/api/memory', 'POST', { text: input.value }); renderMemory(); }); } }, input, el('button', { type: 'submit', className: 'btn', textContent: tr('Запомнить') })));
 }
 
 // ---------- лимиты ----------
-const KINDS = { chat: 'ответы', step: 'шаги работы', helper: 'помощники', compare: 'сравнение', api: 'другие программы' };
+const KINDS = { chat: tr('ответы'), step: tr('шаги работы'), helper: tr('помощники'), compare: tr('сравнение'), api: tr('другие программы') };
 async function renderLimits() {
   const u = await api('/api/usage').catch(() => null);
   const page = $('limits');
@@ -628,32 +629,32 @@ async function renderLimits() {
     const left = q.limit ? Math.max(0, q.limit - q.used) : null;
     const wait = p.pause ? Math.max(1, Math.ceil((p.pause.until - Date.now()) / 60_000)) : 0;
     const head = [ava(p.id), el('div', { className: 'what' }, el('b', { textContent: p.name }),
-      el('small', { textContent: left !== null ? `Осталось ${left} из ${q.limit} ${q.per === 'month' ? 'в этом месяце' : 'на сегодня'}` : p.kind === 'local' ? 'Без лимитов' : p.limit }), left !== null && bar(left / q.limit, left / q.limit < 0.15 ? 'low' : ''), wait > 0 && el('small', { className: 'slow', textContent: `Отдыхает ещё ${plural(wait, 'минуту', 'минуты', 'минут')}` })),
-    el('div', { className: 'spent' }, el('b', { textContent: mine.length ? kilo(total(p.id)) : '0' }), el('small', { textContent: mine.length ? `токенов, ${asks(sum(mine, (m) => m.n))}` : 'сегодня не тратили' }), bar(total(p.id) / top, 'ink'))];
+      el('small', { textContent: left !== null ? tr`Осталось ${left} из ${q.limit} ${q.per === 'month' ? tr('в этом месяце') : tr('на сегодня')}` : p.kind === 'local' ? tr('Без лимитов') : p.limit }), left !== null && bar(left / q.limit, left / q.limit < 0.15 ? 'low' : ''), wait > 0 && el('small', { className: 'slow', textContent: tr`Отдыхает ещё ${plural(wait, 'минуту', 'минуты', 'минут')}` })),
+    el('div', { className: 'spent' }, el('b', { textContent: mine.length ? kilo(total(p.id)) : '0' }), el('small', { textContent: mine.length ? tr`токенов, ${asks(sum(mine, (m) => m.n))}` : tr('сегодня не тратили') }), bar(total(p.id) / top, 'ink'))];
     if (!mine.length) return el('div', { className: 'item' }, head);
     return el('details', { className: 'fold', open: opened.has(p.id), 'data-id': p.id }, el('summary', { className: 'item' }, head, icon('right')), el('div', { className: 'models' }, mine.map((m) => el('div', { className: 'mrow' }, el('span', { textContent: viaName(m.id) }), el('small', { textContent: Object.entries(m.kinds).map(([k, n]) => `${KINDS[k] || k} ${n}`).join(', ') }), el('b', { textContent: kilo(m.in + m.out) })))));
   };
   const peak = Math.max(1, ...u.days.map((d) => d.tokens));
-  const date = (d) => new Date(`${d}T12:00`).toLocaleDateString('ru', { day: 'numeric', month: 'short' });
+  const date = (d) => new Date(`${d}T12:00`).toLocaleDateString(LOCALE, { day: 'numeric', month: 'short' });
   const tip = el('div', { className: 'charttip', role: 'status' });
-  const days = el('div', { className: 'days' }, u.days.map((d) => { const c = el('button', { type: 'button', className: 'day', ariaLabel: `${date(d.day)}: ${kilo(d.tokens)} токенов, ${asks(d.n)}` }, el('i')); c.firstChild.style.height = `${(d.tokens / peak) * 100}%`; const on = () => { tip.replaceChildren(el('b', { textContent: `${kilo(d.tokens)} токенов` }), `${date(d.day)}, ${asks(d.n)}`); tip.style.left = `${Math.min(c.offsetLeft, days.offsetWidth - 170)}px`; tip.classList.add('show'); }; c.onmouseenter = c.onfocus = on; c.onmouseleave = c.onblur = () => tip.classList.remove('show'); return c; }), tip);
-  page.replaceChildren(el('h1', { textContent: 'Лимиты' }), el('p', { textContent: all ? `Сегодня ушло ${kilo(all)} токенов за ${asks(sum(u.models, (m) => m.n))}. Токен это примерно три-четыре буквы: считаются и ваш текст, и ответ, и всё, что модель читала по пути.` : 'Сегодня вы ещё ничего не потратили.' }),
+  const days = el('div', { className: 'days' }, u.days.map((d) => { const c = el('button', { type: 'button', className: 'day', ariaLabel: tr`${date(d.day)}: ${kilo(d.tokens)} токенов, ${asks(d.n)}` }, el('i')); c.firstChild.style.height = `${(d.tokens / peak) * 100}%`; const on = () => { tip.replaceChildren(el('b', { textContent: tr`${kilo(d.tokens)} токенов` }), `${date(d.day)}, ${asks(d.n)}`); tip.style.left = `${Math.min(c.offsetLeft, days.offsetWidth - 170)}px`; tip.classList.add('show'); }; c.onmouseenter = c.onfocus = on; c.onmouseleave = c.onblur = () => tip.classList.remove('show'); return c; }), tip);
+  page.replaceChildren(el('h1', { textContent: tr('Лимиты') }), el('p', { textContent: all ? tr`Сегодня ушло ${kilo(all)} токенов за ${asks(sum(u.models, (m) => m.n))}. Токен это примерно три-четыре буквы: считаются и ваш текст, и ответ, и всё, что модель читала по пути.` : tr('Сегодня вы ещё ничего не потратили.') }),
     el('div', { className: 'list' }, rows.map(service)),
-    u.chats.length ? el('h2', { textContent: 'Какие чаты тратят больше' }) : '', u.chats.length ? el('p', { textContent: 'За сегодня. Работа с файлами и компьютером тратит больше: на каждом шаге модель перечитывает переписку.' }) : '',
-    u.chats.length ? el('div', { className: 'list' }, u.chats.map((c) => el('button', { type: 'button', className: 'rank', onclick: () => chat.open(c.id) }, el('span', { className: 'what' }, el('b', { textContent: c.title }), el('small', { textContent: asks(c.n) }), bar(c.t / u.chats[0].t, 'ink')), el('span', { className: 'spent' }, el('b', { textContent: kilo(c.t) }), el('small', { textContent: 'токенов' }))))) : '',
-    el('h2', { textContent: 'Последние две недели' }), days, el('div', { className: 'axis' }, el('span', { textContent: date(u.days[0].day) }), el('span', { textContent: 'сегодня' })));
+    u.chats.length ? el('h2', { textContent: tr('Какие чаты тратят больше') }) : '', u.chats.length ? el('p', { textContent: tr('За сегодня. Работа с файлами и компьютером тратит больше: на каждом шаге модель перечитывает переписку.') }) : '',
+    u.chats.length ? el('div', { className: 'list' }, u.chats.map((c) => el('button', { type: 'button', className: 'rank', onclick: () => chat.open(c.id) }, el('span', { className: 'what' }, el('b', { textContent: c.title }), el('small', { textContent: asks(c.n) }), bar(c.t / u.chats[0].t, 'ink')), el('span', { className: 'spent' }, el('b', { textContent: kilo(c.t) }), el('small', { textContent: tr('токенов') }))))) : '',
+    el('h2', { textContent: tr('Последние две недели') }), days, el('div', { className: 'axis' }, el('span', { textContent: date(u.days[0].day) }), el('span', { textContent: tr('сегодня') })));
 }
 function importKeys() {
   const input = el('input', { type: 'file', accept: '.json,application/json' });
   input.onchange = () => tryDo(async () => {
     let data;
-    try { data = JSON.parse(await input.files[0].text()); } catch { throw new Error('Это не файл с ключами'); }
+    try { data = JSON.parse(await input.files[0].text()); } catch { throw new Error(tr('Это не файл с ключами')); }
     const list = Object.entries(data).filter(([id, k]) => providers.some((p) => p.id === id && !p.noKey) && (k?.key || k?.base));
-    if (!list.length) throw new Error('В этом файле нет ключей, которые можно перенести');
-    toast('Проверяем ключи…');
+    if (!list.length) throw new Error(tr('В этом файле нет ключей, которые можно перенести'));
+    toast(tr('Проверяем ключи…'));
     const done = await Promise.allSettled(list.map(([id, k]) => api(`/api/keys/${id}`, 'PUT', { key: k.key, account: k.account, base: k.base })));
     const ok = done.filter((d) => d.status === 'fulfilled').length;
-    toast(ok === list.length ? `Перенесено ключей: ${ok}` : `Перенесено ${ok} из ${list.length}. Остальные не подошли`);
+    toast(ok === list.length ? tr`Перенесено ключей: ${ok}` : tr`Перенесено ${ok} из ${list.length}. Остальные не подошли`);
     await refresh();
   });
   input.click();
@@ -662,7 +663,7 @@ function importKeys() {
 // ---------- общее ----------
 // Обновления есть только в приложении
 let update = null;
-const UPDATE = { idle: 'Проверяем при запуске', checking: 'Проверяем…', latest: 'У вас последняя версия', loading: 'Скачиваем новую версию', ready: 'Новая версия готова', error: '' };
+const UPDATE = { idle: tr('Проверяем при запуске'), checking: tr('Проверяем…'), latest: tr('У вас последняя версия'), loading: tr('Скачиваем новую версию'), ready: tr('Новая версия готова'), error: '' };
 function showUpdate(s) {
   const fresh = s?.status === 'ready' && update?.status !== 'ready';
   update = s;
@@ -670,18 +671,20 @@ function showUpdate(s) {
   b.hidden = !s || !['loading', 'ready'].includes(s.status);
   if (!b.hidden) {
     b.disabled = s.status !== 'ready';
-    b.replaceChildren(icon(s.status === 'ready' ? 'retry' : 'offline'), el('span', {}, s.status === 'ready' ? 'Обновить и перезапустить' : `Скачиваем ${s.next}, ${s.percent}%`, s.status === 'ready' && el('small', { textContent: `Версия ${s.next}` })));
+    b.replaceChildren(icon(s.status === 'ready' ? 'retry' : 'offline'), el('span', {}, s.status === 'ready' ? tr('Обновить и перезапустить') : tr`Скачиваем ${s.next}, ${s.percent}%`, s.status === 'ready' && el('small', { textContent: tr`Версия ${s.next}` })));
     if (fresh) enter(b);
   }
   renderAbout();
 }
-const installUpdate = () => confirmBox(`Обновить до ${update.next}?`, `${update.notes ? `Что нового: ${update.notes.trim()} ` : ''}Программа закроется и через несколько секунд откроется снова. Чаты и ключи сохранятся.`, 'Обновить', () => window.desktop.updateInstall(), 'main');
+// Описание выпуска приходит на двух языках: сначала русский, после «English:» английский
+const whatsNew = () => (update.notes || '').split(/\s*\bEnglish:\s*/)[LANG === 'en' ? 1 : 0]?.trim() || '';
+const installUpdate = () => confirmBox(tr`Обновить до ${update.next}?`, `${whatsNew() && tr`Что нового: ${whatsNew()} `}${tr('Программа закроется и через несколько секунд откроется снова. Чаты и ключи сохранятся.')}`, tr('Обновить'), () => window.desktop.updateInstall(), 'main');
 $('update').onclick = installUpdate;
 function renderAbout() {
   const box = $('about');
   if (!box || !update) return;
   box.replaceChildren(el('div', { className: 'item' }, el('span', { className: 'mark' }, mark()), el('div', { className: 'what' }, el('b', { textContent: `Rafferty AI ${update.version}` }), el('small', { className: update.error ? 'bad' : '', textContent: update.error || (update.status === 'loading' ? `${UPDATE.loading}, ${update.percent}%` : UPDATE[update.status]) })),
-    update.status === 'ready' ? btn('Обновить', installUpdate, 'main') : el('button', { type: 'button', className: 'btn', textContent: 'Проверить обновления', disabled: ['checking', 'loading'].includes(update.status), onclick: () => window.desktop.updateCheck() })));
+    update.status === 'ready' ? btn(tr('Обновить'), installUpdate, 'main') : el('button', { type: 'button', className: 'btn', textContent: tr('Проверить обновления'), disabled: ['checking', 'loading'].includes(update.status), onclick: () => window.desktop.updateCheck() })));
 }
 if (window.desktop) { window.desktop.onUpdate(showUpdate); window.desktop.updateState().then(showUpdate); }
 
@@ -727,7 +730,7 @@ $('search').onclick = () => chat.search();
 $('collapse').onclick = $('shade').onclick = () => panel(false);
 $('expand').onclick = () => panel(true);
 
-const THEMES = { auto: ['auto', 'Тема как в системе'], light: ['sun', 'Светлая тема'], dark: ['moon', 'Тёмная тема'] };
+const THEMES = { auto: ['auto', tr('Тема как в системе')], light: ['sun', tr('Светлая тема')], dark: ['moon', tr('Тёмная тема')] };
 function setTheme(t) {
   save('theme', t);
   document.documentElement.dataset.theme = t;
@@ -755,7 +758,7 @@ if (QUICK) {
     used = Date.now();
     const t = text.trim();
     $('clipLine').hidden = !t || t === last;
-    $('clipLine').replaceChildren(icon('copy'), el('span', { textContent: `Спросить о скопированном: ${t.replace(/\s+/g, ' ').slice(0, 120)}` }));
+    $('clipLine').replaceChildren(icon('copy'), el('span', { textContent: tr`Спросить о скопированном: ${t.replace(/\s+/g, ' ').slice(0, 120)}` }));
     $('clipLine').onclick = () => { last = t; $('clipLine').hidden = true; chat.quote(t); };
     enter(document.querySelector('main')); $('chatInput').focus(); fit();
   });
@@ -772,5 +775,7 @@ enter($('view-chat'));
 enter($('side'));
 chat.start();
 refresh();
+// После смены языка страница открывается заново: возвращаем человека туда же
+if (!QUICK && load('reopen', '')) { save('reopen', ''); hubTab = 'about'; show('hub'); }
 setInterval(() => { if (!document.hidden) refresh(); }, 60_000);
 setInterval(() => { if (!document.hidden && (Object.values(offline.pulls).some((p) => !p.error) || offline.packs?.some((p) => p.working))) refresh(); }, 2000);
